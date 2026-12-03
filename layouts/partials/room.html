@@ -1,0 +1,9 @@
+{{/*
+  Backdrop: a pixel-art room at dusk, with a window on the city and a laptop on
+  the desk. Drawn by assets/js/room.js on a low-resolution canvas and covered by
+  a veil whose opacity rises as you scroll away from the hero. Both sit behind
+  the page on negative z-indexes and take no pointer events; .room keeps a CSS
+  gradient of the same scene for visitors without JS.
+*/}}
+<div class="room" aria-hidden="true"><canvas class="room__canvas" id="room"></canvas></div>
+<div class="room__veil" aria-hidden="true"></div>

@@ -1,7 +1,8 @@
 // =============================================================================
-//  Space-themed portfolio on a Material Design 3 token foundation.
-//  A live solar system is painted on a fixed canvas behind the page and dimmed
-//  by a white veil; everything else is paper pinned on top of that sky.
+//  Portfolio on a Material Design 3 token foundation.
+//  A pixel-art room at dusk (a window on the city, a laptop on the desk) is
+//  painted on a fixed canvas behind the page and covered by a veil; everything
+//  else is paper pinned on top of it. Dark theme: lamp off. Light theme: lamp on.
 //  Light + dark schemes via a runtime [data-theme] toggle, with a
 //  prefers-color-scheme fallback.
 //
@@ -12,7 +13,7 @@
 //    4. Controls ......................... icon button, theme toggle, floating
 //    5. Buttons
 //    6. Paper boxes ...................... cards / posts / about
-//    7. Sky + hero ....................... canvas backdrop, veil, hero card
+//    7. Room + hero ...................... canvas backdrop, veil, hero card
 //    8. Publications ..................... scientific-paper sheets
 //    9. Experience ....................... post-it pinboard + wool threads
 //   10. Article / prose
@@ -21,34 +22,37 @@
 // =============================================================================
 
 // =============================================================================
-//  1. PALETTE — TWO STOCKS: THE SKY, AND THE PAPER PINNED TO IT
+//  1. PALETTE — THE PAGE, AND THE PAPER PINNED TO IT
 // =============================================================================
 //  Edit the seeds below and the whole site follows. Every tone is computed from
 //  them with Sass colour functions, so the palette cannot drift out of harmony
 //  — no free-floating hex values live further down the file.
 //
-//    $sky    — the page itself. The solar-system canvas is veiled with this
-//              colour, and every page neutral is this one hue mixed toward
-//              white (day) so surfaces and backdrop agree.
-//    $void   — deep space: the canvas wash and the whole dark-theme stock.
+//    $sky    — the page neutral: every light surface is this one hue mixed
+//              toward white. (The pixel-art room keeps its own palettes, in
+//              assets/js/room.js.)
+//    $void   — night: the whole dark-theme stock.
+//    $lamp   — the lamplit veil over the room by day.
+//    $dusk   — the unlit veil over the room by night.
 //    $paper  — the always-light substrates (publication sheets, post-its).
 //              Physical objects lying on the sky: they never follow the theme.
 //    $accent — the single accent: links, buttons, venue stamps.
 // -----------------------------------------------------------------------------
-$sky:    #eef2fb;   // MASTER page colour — starlight white
-$void:   #070b16;   // deep space
+$sky:    #eef2fb;   // MASTER page colour
+$void:   #070b16;   // night
+$lamp:   #eaf6f3;   // lamplit mint
+$dusk:   #06151a;   // unlit room
 $paper:  #fff0ad;   // warm note stock
 $accent: #bf0023;   // crimson accent
 
 // ---- Light stock: sky tinted toward white -----------------------------------
-//  There is no page background colour: the sky (§7) is the page. Everything
+//  There is no page background colour: the room (§7) is the page. Everything
 //  here is a surface laid on top of it.
 $paper-tint:  mix(#fff, $sky, 8%);       // footer / quote band
 $paper-card:  mix(#fff, $sky, 62%);      // note / post cards
 $paper-sheet: mix(#fff, $paper, 88%);    // printed publication sheet (warm)
 $ink:         mix(#000, $sky, 88%);      // borders, headings, timeline
 $ink-muted:   mix($ink, $paper-card, 76%);   // ink blended toward its surface
-$veil:        mix(#fff, $sky, 55%);      // the white overlay over the starfield
 
 // ---- Dark stock: the void, lifted just enough to separate surfaces ----------
 $d-paper-card: mix(#fff, $void, 9%);
@@ -89,21 +93,18 @@ $postit-5: lighten(adjust-hue($note, -14), 3);                  // apricot
   --paper-tint: #{$d-paper-tint};
   --ink: #{$d-ink};
 
-  // At night the veil turns to space itself, so the sky darkens rather than
-  // whitens as you scroll into the text
-  --veil-color: #{$void};
-  --veil-min: 0.2;
-  --veil-max: 0.72;
-  --veil: 0.72;
+  // With the lamp off the veil is the dark of the room, so the scene dims
+  // rather than whitens as you scroll into the text
+  --veil-color: #{$dusk};
+  --veil-min: 0.04;
+  --veil-max: 0.78;
+  --veil: 0.78;
 
-  // The sky, from one set of stops: script.js reads these in buildSky() to
-  // shade the canvas, and --cosmos-fallback composes the same three into the
-  // gradient no-JS visitors get. Change them here and both follow.
-  --sky-0: #26356e;   // lit by the sun
-  --sky-1: #131f4c;
-  --sky-2: #{$void};
-  --sky-mid: 0.4;     // where --sky-1 sits between the other two
-  --cosmos-fallback: radial-gradient(120% 110% at 79% 30%, var(--sky-0) 0%, var(--sky-1) calc(var(--sky-mid) * 100%), var(--sky-2) 100%);
+  --hero-glass: 66%;
+  --room-wall: #13323b;
+  --room-desk: #1d4d58;
+  --room-desk-edge: #c86a7a;
+  --room-desk-front: #123540;
 
   color-scheme: dark;
 }
@@ -123,22 +124,36 @@ $postit-5: lighten(adjust-hue($note, -14), 3);                  // apricot
   --paper-tint: #{$paper-tint};
   --ink: #{$ink};
 
-  // ---- The veil over the starfield ----
+  // ---- The veil over the room ----
   //  --veil is the alpha, driven by scroll in JS between --veil-min (over the
-  //  hero, where the orrery should read) and --veil-max (over the text, where
+  //  hero, where the scene should read) and --veil-max (over the text, where
   //  it must not). The static default is the thick end, which is what no-JS
-  //  and reduced-motion visitors get.
-  --veil-color: #{$veil};
-  --veil-min: 0.26;
-  --veil-max: 0.64;
-  --veil: 0.7;   // pages with no hero to scroll past: articles, the gallery
+  //  visitors get.
+  --veil-color: #{$lamp};
+  --veil-min: 0.04;
+  --veil-max: 0.8;
+  --veil: 0.8;   // pages with no hero to scroll past: articles, the gallery
 
-  // Day sky — see the note on the dark stops above
-  --sky-0: #fff;
-  --sky-1: #eef4fd;
-  --sky-2: #e3eaf7;
-  --sky-mid: 0.45;
-  --cosmos-fallback: radial-gradient(120% 110% at 79% 30%, var(--sky-0) 0%, var(--sky-1) calc(var(--sky-mid) * 100%), var(--sky-2) 100%);
+  // How opaque the hero's glass is. It hangs over the dusk window in both
+  // themes, and at the dark theme's 66% white glass would only read as grey.
+  --hero-glass: 86%;
+
+  // The room in flat colours, for the moment before the canvas is drawn
+  // and for visitors without JS: wall, the window (dusk over the rooftops),
+  // wall again, then the desk running toward us from its sunlit far edge.
+  // The wall also backs <html>, so overscroll shows wall rather than white.
+  --room-wall: #2b6870;
+  --room-desk: #469690;
+  --room-desk-edge: #f0a0a0;
+  --room-desk-front: #337472;
+  --room-fallback: linear-gradient(
+    180deg,
+    var(--room-wall) 0%, var(--room-wall) 11%,
+    #1b1b3f 11%, #4b386c 22%, #9a5179 32%, #df6f6c 40%, #18213a 40%, #121a30 62%,
+    var(--room-wall) 62%, var(--room-wall) 68.5%,
+    var(--room-desk-edge) 68.5%, var(--room-desk-edge) 69%,
+    var(--room-desk) 69%, var(--room-desk-front) 100%
+  );
 
   // ---- Always-light substrates — held in BOTH themes (see seeds above) ----
   --paper-sheet: #{$paper-sheet};
@@ -198,10 +213,11 @@ $paper-noise: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' widt
 html {
   scroll-behavior: smooth;
   scroll-padding-top: 24px;
+  background: var(--room-wall);   // painted under the room's negative z-index
   -webkit-text-size-adjust: 100%;
 }
 
-//  The page is transparent on purpose: the sky (§7) is a pair of fixed layers
+//  The body is transparent on purpose: the room (§7) is a pair of fixed layers
 //  on negative z-indexes, and any opaque background here would bury them.
 body {
   margin: 0;
@@ -215,6 +231,7 @@ body {
 }
 
 img { max-width: 100%; height: auto; display: block; }
+.sketch-defs { position: absolute; }   // inline, its empty line box pushed the hero down
 a { color: var(--md-primary); text-decoration: none; }
 a:hover { text-decoration: underline; }
 ::selection { background: var(--md-primary-container); color: var(--md-on-primary-container); }
@@ -395,10 +412,10 @@ h1, h2, h3, h4 {
 .md-button--text { color: var(--md-primary); padding-inline: 12px; box-shadow: none; }
 
 // =============================================================================
-//  6. PAPER BOXES  (cards / posts / about) — irregular cut paper over the sky
+//  6. PAPER BOXES  (cards / posts / about) — irregular cut paper over the room
 // =============================================================================
-//  Translucent so the starfield drifts faintly behind the paper, with a blur
-//  behind the glass so moving planets never fight the body text.
+//  Translucent so the room shows faintly behind the paper, with a blur behind
+//  the glass so the city lights never fight the body text.
 .md-card, .post-card {
   --rot: 0deg;
   position: relative;
@@ -511,23 +528,34 @@ h1, h2, h3, h4 {
 }
 
 // =============================================================================
-//  7. SKY + HERO — the solar system, veiled, with the hero floating on it
+//  7. ROOM + HERO — the pixel-art room, veiled, with the hero floating on it
 // =============================================================================
-//  Two fixed layers behind everything. The canvas is painted frame by frame in
-//  script.js (sun, eight planets on Kepler orbits, starfield); the gradient
-//  here is what no-JS visitors get instead. The veil is the white overlay: its
-//  alpha starts thin over the hero and thickens as you scroll into the text.
-.cosmos {
+//  Two fixed layers behind everything: the room, drawn by room.js, and the veil,
+//  whose alpha starts thin over the hero and thickens as you scroll into the
+//  text. The canvas holds one canvas pixel per art pixel; room.js sets its CSS
+//  size to a whole number of device pixels each, and `pixelated` keeps the edges
+//  hard. It hangs from the bottom left so the desk is never the part cropped.
+//
+//  100lvh, not 100%: the box must not change height when a phone's address bar
+//  slides away, or the whole scene would be laid out again mid-scroll.
+.room {
   position: fixed;
-  inset: 0;
+  inset: 0 0 auto;
+  height: 100vh;
+  height: 100lvh;
   z-index: -2;
-  display: block;
-  width: 100%;
-  height: 100%;
+  overflow: hidden;
   pointer-events: none;
-  background: var(--cosmos-fallback);   // the sky for no-JS visitors
+  background: var(--room-fallback);
 }
-.cosmos__veil {
+.room__canvas {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  display: block;
+  image-rendering: pixelated;
+}
+.room__veil {
   position: fixed;
   inset: 0;
   z-index: -1;
@@ -547,8 +575,8 @@ h1, h2, h3, h4 {
 }
 .hero__inner { position: relative; z-index: 2; }
 
-// The hero sits on the sky as a pane of frosted glass, not as paper: it keeps
-// the hand-drawn outline of the cards below, but you can see the planets
+// The hero sits over the room as a pane of frosted glass, not as paper: it keeps
+// the hand-drawn outline of the cards below, but you can see the city lights
 // through it.
 .hero__card {
   position: relative;
@@ -558,7 +586,7 @@ h1, h2, h3, h4 {
   padding: clamp(1.5rem, 4vw, 2.4rem) clamp(1.5rem, 4vw, 2.6rem);
   border-radius: 255px 18px 225px 18px / 18px 225px 18px 255px;
   transform: rotate(-1.1deg);
-  background-color: color-mix(in srgb, var(--paper-card) 66%, transparent);
+  background-color: color-mix(in srgb, var(--paper-card) var(--hero-glass), transparent);
   @include paper-grain;
   backdrop-filter: blur(9px) saturate(1.15);
   -webkit-backdrop-filter: blur(9px) saturate(1.15);
@@ -642,13 +670,31 @@ html.js .roles-rotator .occupation.is-visible { opacity: 1; transform: translate
 .hero__actions .md-button:nth-child(1) { --rot2: -1.6deg; transform: rotate(var(--rot2)); }
 .hero__actions .md-button:nth-child(2) { --rot2: 1.3deg; transform: rotate(var(--rot2)); }
 .hero__actions .md-button:hover { transform: rotate(var(--rot2, 0deg)) scale(1.04); }
-.hero__scroll { position: absolute; bottom: 1.5rem; left: 50%; transform: translateX(-50%); color: var(--ink); animation: hero-bounce 2s infinite; z-index: 1; }
+//  On a chip of its own, like the theme toggle: it sits on the desk,
+//  and neither theme's ink reads on that teal.
+.hero__scroll {
+  position: absolute;
+  bottom: 1.25rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 2px solid var(--ink);
+  border-radius: var(--md-radius-full);
+  background: color-mix(in srgb, var(--paper-card) 88%, transparent);
+  color: var(--ink);
+  animation: hero-bounce 2s infinite;
+}
 .hero__scroll svg { width: 28px; height: 28px; fill: currentColor; }
 @keyframes hero-bounce { 0%, 100% { transform: translate(-50%, 0); } 50% { transform: translate(-50%, 8px); } }
 
 //  Blurring a live canvas is the one expensive thing on the page, so phones get
 //  flat, more opaque surfaces instead of frosted ones.
 @media (max-width: 720px) {
+  .hero { align-items: flex-start; padding-top: 12svh; }   // clear of the laptop below
   .hero__card { transform: rotate(-0.6deg); }
   .hero__card, .md-card, .post-card {
     backdrop-filter: none;
@@ -802,9 +848,9 @@ $paper-stack:
 // =============================================================================
 //  10. ARTICLE / PROSE (single post)
 // =============================================================================
-//  A long read lies on its own sheet rather than on the bare sky: the card stock
-//  (§6) made near-opaque, with a heavy blur behind it, so orbits and planets
-//  drifting past never cross the lines. Kept flat, with no tilt or hover lift,
+//  A long read lies on its own sheet rather than on the bare room: the card stock
+//  (§6) made near-opaque, with a heavy blur behind it, so the window and its
+//  lights never cross the lines. Kept flat, with no tilt or hover lift,
 //  because a whole article should not sit at an angle. The width allows for the
 //  padding, so the text column stays about 760px.
 .article {

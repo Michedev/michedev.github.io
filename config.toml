@@ -6,11 +6,11 @@ theme = "port-hugo"
 timeout = "300s" 
 ############################# Plugins ##############################
 # The site loads one compiled stylesheet (assets/css/style.scss) and one
-# vanilla-JS bundle (assets/js/script.js), which paints the solar-system
-# backdrop and the post-it yarn. Fonts come from Google in <head>: Anton,
-# Kalam, Caveat, Permanent Marker, Space Mono. The previous render-blocking CDN
-# chain (Bootstrap, jQuery, FontAwesome Pro, hover.css, Waypoints, Rubik) was
-# removed.
+# vanilla-JS bundle: assets/js/room.js paints the pixel-art room behind the
+# page, assets/js/script.js does the rest (theme, post-it yarn). Fonts come
+# from Google in <head>: Anton, Kalam, Caveat, Permanent Marker, Space Mono. The
+# previous render-blocking CDN chain (Bootstrap, jQuery, FontAwesome Pro,
+# hover.css, Waypoints, Rubik) was removed.
 
 
 ############################## navigation ###############################

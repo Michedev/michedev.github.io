@@ -1,14 +1,14 @@
-// Vanilla JS (no jQuery) for the space-themed portfolio.
-// Handles: light/dark toggle, hero role rotator, the solar-system backdrop and
+// Vanilla JS (no jQuery) for the portfolio. room.js is bundled ahead of this file.
+// Handles: light/dark toggle, hero role rotator, starting the backdrop and
 // its veil, scroll reveal, About handwriting jitter, and the post-it wool threads.
 (function () {
   "use strict";
   var root = document.documentElement;
   var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  var syncVeil = null;   // assigned by the backdrop below, if there is one
+  var syncRoom = null;   // assigned by the backdrop below, if there is one
 
   // ---- Shared helpers -----------------------------------------------------
-  //  Deterministic pseudo-random: a sine hash, so the starfield, the
+  //  Deterministic pseudo-random: a sine hash, so the city, the
   //  handwriting jitter and the yarn all look the same on every redraw instead
   //  of reshuffling each time the theme flips. Each caller takes its own salt
   //  so the three streams do not correlate.
@@ -19,7 +19,7 @@
     };
   }
 
-  //  Rebuilding the canvas or the yarn is expensive; let the drag settle first.
+  //  Rebuilding the room or the yarn is expensive; let the drag settle first.
   function onResizeSettled(fn) {
     var timer;
     window.addEventListener("resize", function () {
@@ -52,7 +52,7 @@
       try { localStorage.setItem("theme", next); } catch (e) {}
       toggle.setAttribute("aria-label", toggleLabel(next));
       drawThreads();
-      if (syncVeil) syncVeil();   // day and night veil the sky by different amounts
+      if (syncRoom) syncRoom();   // the room's lamp goes on or off
     });
   }
 
@@ -74,310 +74,33 @@
     }
   }
 
-  // =========================================================================
-  //  Solar-system backdrop
-  // =========================================================================
-  //  The sun hangs in the upper right and the eight planets run real Kepler
-  //  orbits around it: elliptical, sun at a focus, periods from the third law
-  //  (T = a^1.5), all seen from a shallow angle above the ecliptic. Sizes and
-  //  orbital radii are compressed by a power law — true to scale, Mercury and
-  //  Neptune cannot share a screen — but every ratio, speed and phase is
-  //  ordered as the real thing. A planet on the far side of its orbit is drawn
-  //  before the sun, so it passes behind it.
-  var cosmos = document.getElementById("cosmos");
-  if (cosmos && cosmos.getContext) {
-    var ctx = cosmos.getContext("2d");
-
-    var YEAR = 22;     // seconds of wall clock per Earth year
-    var TILT = 0.42;   // vertical squash of the ecliptic = cos(view angle)
-    var TAU = Math.PI * 2;
-
-    // a: semi-major axis (AU) · e: eccentricity · m0: mean anomaly at load
-    // w: longitude of perihelion · km: equatorial radius · lit/mid/dark: surface
-    var PLANETS = [
-      { a: 0.387, e: 0.206, m0: 4.40, w: 1.35, km: 2440,  lit: "#d3c3ae", mid: "#8b7b6b", dark: "#2b2620" },
-      { a: 0.723, e: 0.007, m0: 3.18, w: 2.30, km: 6052,  lit: "#fceec2", mid: "#d7b06a", dark: "#3a2f1c" },
-      { a: 1.000, e: 0.017, m0: 6.24, w: 1.80, km: 6371,  lit: "#9ccbf5", mid: "#3a76c4", dark: "#0d1e3e", moon: true },
-      { a: 1.524, e: 0.093, m0: 0.34, w: 5.87, km: 3390,  lit: "#eaa079", mid: "#b44e2c", dark: "#33120b" },
-      { a: 5.203, e: 0.048, m0: 0.60, w: 0.25, km: 69911, lit: "#f3e0c0", mid: "#c59a68", dark: "#38281a", bands: true },
-      { a: 9.537, e: 0.054, m0: 0.87, w: 1.62, km: 58232, lit: "#f6e7bd", mid: "#cbae76", dark: "#382e1f", rings: true },
-      { a: 19.19, e: 0.047, m0: 2.96, w: 3.01, km: 25362, lit: "#c7eef3", mid: "#78bfcd", dark: "#153139" },
-      { a: 30.07, e: 0.009, m0: 5.32, w: 0.79, km: 24622, lit: "#8fadf2", mid: "#3c5cc2", dark: "#0f1b42" }
-    ];
-
-    var W = 0, H = 0, dpr = 1, cx = 0, cy = 0, AU = 0, RK = 0;
-    var stars = [], orbits = [], shift = 0, t0 = null, elapsed = 0, raf = 0;
-    var night = currentTheme() === "dark";
-
-    // The sky is a full-screen gradient that only changes on resize or on a
-    // theme flip, so it is rasterised once into an offscreen canvas and blitted
-    // per frame rather than re-shaded 60 times a second.
-    var skyCanvas = document.createElement("canvas");
-    var skyCtx = skyCanvas.getContext("2d");
-    var skyFor = null;
-
-    var rndStar = seededRandom(12.9898, 78.233);
-
-    function orbitPx(a) { return AU * Math.pow(a / 30.07, 0.42); }
-    function bodyPx(km) { return Math.max(1.4, RK * Math.pow(km / 69911, 0.45)); }
-
-    //  Both skies live in the stylesheet as --sky-0/1/2, which is also what
-    //  --cosmos-fallback is built from, so the canvas and the no-JS gradient
-    //  cannot drift apart. Read once per rebuild, never per frame.
-    function buildSky() {
-      skyCanvas.width = cosmos.width;
-      skyCanvas.height = cosmos.height;
-      skyCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      var cs = getComputedStyle(root);
-      var sky = skyCtx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(W, H) * 1.15);
-      sky.addColorStop(0, cssVar(cs, "--sky-0", "#fff"));
-      sky.addColorStop(parseFloat(cssVar(cs, "--sky-mid", "0.45")), cssVar(cs, "--sky-1", "#eef4fd"));
-      sky.addColorStop(1, cssVar(cs, "--sky-2", "#e3eaf7"));
-      skyCtx.fillStyle = sky;
-      skyCtx.fillRect(0, 0, W, H);
-      skyFor = night + "|" + W + "x" + H;
-    }
-
-    function resize() {
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      W = cosmos.clientWidth;
-      H = cosmos.clientHeight;
-      if (!W || !H) return;
-      cosmos.width = Math.round(W * dpr);
-      cosmos.height = Math.round(H * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-      // The sun sits up and to the right, clear of the hero card, so the inner
-      // planets stay in the open and the outer orbits sweep across the page.
-      cx = W * 0.79;
-      cy = H * 0.3;
-      AU = Math.max(W, H) * 0.72;      // Neptune's orbit, in px
-      RK = Math.max(W, H) * 0.011;     // Jupiter's disc, in px
-
-      var count = Math.round(Math.min(Math.max((W * H) / 7200, 60), 240));
-      stars.length = 0;
-      for (var s = 0; s < count; s++) {
-        stars.push({
-          x: rndStar(s) * W,
-          y: rndStar(s + 0.5) * H * 1.25 - H * 0.12,   // room to drift on scroll
-          r: 0.35 + rndStar(s + 1.5) * 1.05,
-          a: 0.3 + rndStar(s + 2.5) * 0.65,
-          p: rndStar(s + 3.5) * TAU,
-          v: 0.5 + rndStar(s + 4.5) * 1.9
-        });
-      }
-      orbits = PLANETS.map(orbitPath);
-      if (reduceMotion) paint(elapsed);        // one still frame, no loop
-    }
-
-    // Kepler's equation, M = E - e·sin E, by Newton-Raphson
-    function eccentricAnomaly(M, e) {
-      var E = M;
-      for (var k = 0; k < 5; k++) E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
-      return E;
-    }
-
-    // position in the orbital plane -> screen, squashed by the viewing angle
-    function place(p, E) {
-      var A = orbitPx(p.a), B = A * Math.sqrt(1 - p.e * p.e);
-      var xo = A * (Math.cos(E) - p.e), yo = B * Math.sin(E);
-      var cw = Math.cos(p.w), sw = Math.sin(p.w);
-      var depth = xo * sw + yo * cw;           // > 0 = near side of the orbit
-      return { x: cx + xo * cw - yo * sw, y: cy + depth * TILT, depth: depth };
-    }
-
-    //  An orbit outline only moves when the viewport does, so each one is
-    //  tessellated once per resize into a Path2D. Walking all eight ellipses
-    //  segment by segment inside paint() cost 584 path commands every frame to
-    //  redraw a shape that had not changed.
-    function orbitPath(p) {
-      var A = orbitPx(p.a), B = A * Math.sqrt(1 - p.e * p.e);
-      var cw = Math.cos(p.w), sw = Math.sin(p.w);
-      var path = new Path2D();
-      for (var k = 0; k <= 72; k++) {
-        var E = (k / 72) * TAU;
-        var xo = A * (Math.cos(E) - p.e), yo = B * Math.sin(E);
-        var x = cx + xo * cw - yo * sw, y = cy + (xo * sw + yo * cw) * TILT;
-        if (k) path.lineTo(x, y); else path.moveTo(x, y);
-      }
-      path.closePath();
-      return path;
-    }
-
-    // lit from the sun: the gradient's focus is pushed toward it, so every
-    // planet carries a terminator on the side facing away
-    function drawBody(p, x, y, r) {
-      var dx = cx - x, dy = cy - y, d = Math.sqrt(dx * dx + dy * dy) || 1;
-      var g = ctx.createRadialGradient(
-        x + (dx / d) * r * 0.55, y + (dy / d) * r * 0.55, r * 0.06,
-        x, y, r * 1.02
-      );
-      g.addColorStop(0, p.lit);
-      g.addColorStop(0.5, p.mid);
-      g.addColorStop(1, p.dark);
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, TAU);
-      ctx.fillStyle = g;
-      ctx.fill();
-      if (!night) {                    // inked limb, so cream planets hold on white
-        ctx.lineWidth = 0.9;
-        ctx.strokeStyle = "rgba(24, 36, 72, 0.38)";
-        ctx.stroke();
-      }
-
-      if (p.bands && r > 5) {          // Jupiter's belts
-        ctx.save();
-        ctx.clip();
-        ctx.fillStyle = "rgba(120, 86, 52, 0.22)";
-        [-0.58, -0.16, 0.3, 0.66].forEach(function (f, n) {
-          ctx.beginPath();
-          ctx.ellipse(x, y + r * f, r, r * (n % 2 ? 0.09 : 0.14), 0, 0, TAU);
-          ctx.fill();
-        });
-        ctx.restore();
-      }
-    }
-
-    function drawRings(x, y, r, front) {
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.scale(1, TILT * 0.85);       // the ring plane lies in the ecliptic
-      ctx.lineWidth = r * 0.34;
-      ctx.strokeStyle = front ? "rgba(232, 214, 172, 0.62)" : "rgba(232, 214, 172, 0.34)";
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 1.95, front ? 0 : Math.PI, front ? Math.PI : TAU);
-      ctx.stroke();
-      ctx.lineWidth = r * 0.06;        // Cassini division
-      ctx.strokeStyle = "rgba(40, 30, 18, 0.35)";
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 2.0, front ? 0 : Math.PI, front ? Math.PI : TAU);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    function drawSun(t) {
-      var r = RK * 2.3 * (1 + Math.sin(t * 0.6) * 0.015);
-      var halo = ctx.createRadialGradient(cx, cy, r * 0.3, cx, cy, r * 8);
-      halo.addColorStop(0, night ? "rgba(255, 244, 206, 0.85)" : "rgba(255, 226, 160, 0.7)");
-      halo.addColorStop(0.09, night ? "rgba(255, 211, 122, 0.45)" : "rgba(255, 198, 104, 0.34)");
-      halo.addColorStop(0.26, "rgba(255, 149, 54, 0.15)");
-      halo.addColorStop(1, "rgba(255, 128, 40, 0)");
-      ctx.beginPath();
-      ctx.arc(cx, cy, r * 8, 0, TAU);
-      ctx.fillStyle = halo;
-      ctx.fill();
-
-      var disc = ctx.createRadialGradient(cx - r * 0.18, cy - r * 0.2, r * 0.1, cx, cy, r);
-      disc.addColorStop(0, "#fffdf3");
-      disc.addColorStop(0.55, "#ffe08c");
-      disc.addColorStop(1, "#ff9a38");
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, TAU);
-      ctx.fillStyle = disc;
-      ctx.fill();
-    }
-
-    function paint(t) {
-      //  Same orbits, two skies. A white overlay on a black sky can only ever
-      //  make grey, so by day the system is drawn as an orrery inked on the
-      //  white page — pale sky, outlined discs, no stars. At night it is the
-      //  sky itself, and the veil barely touches it.
-      night = currentTheme() === "dark";
-      if (skyFor !== night + "|" + W + "x" + H) buildSky();
-      ctx.drawImage(skyCanvas, 0, 0, W, H);
-
-      // stars drift at a third of the planets' parallax — they are further away
-      if (night) {
-        ctx.save();
-        ctx.translate(0, -shift * 0.3);
-        ctx.fillStyle = "#fff";
-        for (var s = 0; s < stars.length; s++) {
-          var st = stars[s];
-          ctx.globalAlpha = st.a * (0.65 + 0.35 * Math.sin(t * st.v + st.p));
-          ctx.beginPath();
-          ctx.arc(st.x, st.y, st.r, 0, TAU);
-          ctx.fill();
-        }
-        ctx.globalAlpha = 1;
-        ctx.restore();
-      }
-
-      ctx.save();
-      ctx.translate(0, -shift);
-
-      var bodies = PLANETS.map(function (p) {
-        var T = YEAR * Math.pow(p.a, 1.5);                 // Kepler's third law
-        var M = (p.m0 + (t / T) * TAU) % TAU;
-        var pos = place(p, eccentricAnomaly(M, p.e));
-        pos.p = p;
-        pos.r = bodyPx(p.km);
-        return pos;
-      });
-
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = night ? "rgba(178, 202, 250, 0.22)" : "rgba(32, 50, 100, 0.18)";
-      for (var o = 0; o < orbits.length; o++) ctx.stroke(orbits[o]);
-
-      function drawOne(b) {
-        var p = b.p;
-        if (p.rings && b.r > 3) drawRings(b.x, b.y, b.r, false);
-        drawBody(p, b.x, b.y, b.r);
-        if (p.rings && b.r > 3) drawRings(b.x, b.y, b.r, true);
-        if (p.moon && b.r > 3.2) {                          // the Moon, 27.3 days
-          var ma = (t / (YEAR * 27.3 / 365.25)) * TAU + 1.1;
-          var mr = b.r * 3.1;
-          ctx.beginPath();
-          ctx.arc(b.x + Math.cos(ma) * mr, b.y + Math.sin(ma) * mr * TILT, Math.max(1, b.r * 0.27), 0, TAU);
-          ctx.fillStyle = "#cfcabf";
-          ctx.fill();
-        }
-      }
-
-      bodies.forEach(function (b) { if (b.depth < 0) drawOne(b); });   // behind the sun
-      drawSun(t);
-      bodies.forEach(function (b) { if (b.depth >= 0) drawOne(b); });  // in front of it
-
-      ctx.restore();
-    }
-
-    function frame(ts) {
-      raf = 0;
-      if (t0 === null) t0 = ts - elapsed * 1000;
-      elapsed = (ts - t0) / 1000;
-      paint(elapsed);
-      if (!document.hidden) raf = requestAnimationFrame(frame);
-    }
-
-    resize();
-    if (!reduceMotion) raf = requestAnimationFrame(frame);
-
-    onResizeSettled(resize);
-
-    document.addEventListener("visibilitychange", function () {
-      if (document.hidden) {
-        if (raf) cancelAnimationFrame(raf);
-        raf = 0;
-      } else if (!reduceMotion && !raf) {
-        t0 = null;                      // resume where we paused, no jump
-        raf = requestAnimationFrame(frame);
-      }
+  // ---- Backdrop -----------------------------------------------------------
+  //  The pixel-art room lives in room.js. Here it is only started, relit when
+  //  the theme flips (the theme switch is its desk lamp), and veiled.
+  var roomCanvas = document.getElementById("room");
+  if (roomCanvas && roomCanvas.getContext && window.createPixelRoom) {
+    var room = window.createPixelRoom(roomCanvas, {
+      reduceMotion: reduceMotion,
+      isDark: function () { return currentTheme() === "dark"; },
+      seededRandom: seededRandom,
+      onResizeSettled: onResizeSettled
     });
 
     // ---- The veil: thin over the hero, thick over the text ----------------
     //  How thin and how thick is a design decision, so it lives in the
     //  stylesheet as --veil-min/--veil-max and differs between day and night;
     //  we only read it here (once per theme, never per frame). Scroll also
-    //  drives the parallax shift used above. Under reduced motion the veil
-    //  keeps the opaque default from the stylesheet and nothing moves.
+    //  slides the city behind the window frame — except under reduced motion,
+    //  where the veil still fades but nothing moves.
     var hero = document.querySelector(".hero");
-    var veilMin = 0.26, veilMax = 0.7, queued = false;
+    var veilMin = 0.05, veilMax = 0.75, queued = false;
 
     function paintVeil() {
       queued = false;
       var span = (hero ? hero.offsetHeight : window.innerHeight) * 0.7;
       var p = span > 0 ? window.pageYOffset / span : 1;
       p = p < 0 ? 0 : p > 1 ? 1 : p;
-      shift = p * H * 0.12;
+      if (!reduceMotion) room.setParallax(p);
       if (hero) root.style.setProperty("--veil", (veilMin + (veilMax - veilMin) * p).toFixed(3));
     }
     function queueVeil() {
@@ -385,22 +108,23 @@
     }
 
     //  Called on load and whenever the theme flips, since day and night veil
-    //  the sky by different amounts — and, with no loop running under reduced
-    //  motion, it is also what repaints the still frame in the new palette.
-    syncVeil = function () {
+    //  the room by different amounts.
+    function readVeil() {
       var cs = getComputedStyle(root);
       var lo = parseFloat(cs.getPropertyValue("--veil-min"));
       var hi = parseFloat(cs.getPropertyValue("--veil-max"));
       if (!isNaN(lo)) veilMin = lo;
       if (!isNaN(hi)) veilMax = hi;
-      if (reduceMotion) paint(elapsed); else paintVeil();
+      paintVeil();
+    }
+    syncRoom = function () {
+      readVeil();
+      room.relight();
     };
 
-    syncVeil();
-    if (!reduceMotion) {
-      window.addEventListener("scroll", queueVeil, { passive: true });
-      window.addEventListener("resize", queueVeil);
-    }
+    readVeil();
+    window.addEventListener("scroll", queueVeil, { passive: true });
+    window.addEventListener("resize", queueVeil);
   }
 
   // ---- Scroll reveal via IntersectionObserver -----------------------------
