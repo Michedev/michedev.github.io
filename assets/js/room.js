@@ -1,29 +1,20 @@
-// The backdrop: a room at dusk in pixel art, seen in one-point perspective from
-// the chair. The desk runs away from us toward a balcony window set deep in the
-// back wall; past the railing the city stands in blocks you can see the sides
-// and roofs of. It is painted in the lo-fi manner: a cool teal room against a
-// warm sunset laid on in flat bands, buildings coral on the face that turns to
-// the sun and navy on the one that turns away, and a mint rim of light along
-// the edges that face the screen or the lamp.
+// The backdrop: a room at dusk in 3D pixel art.
 //
-// Everything is drawn in code, there are no image files. Shapes are placed in
-// metres and projected through a pinhole camera, so every edge that runs away
-// from us meets the others at one vanishing point. script.js starts it and
-// owns the theme, the veil and the scroll.
+// Everything is drawn in code with no image files. Architecture, city blocks,
+// furniture, and desk props are defined in 3D metres, projected through a
+// perspective camera with per-object orientation, shaded in crisp cel-shaded
+// planes with selective pixel dithering, and finished with 1px dark ink
+// outlines, directional cast shadows, and rim highlights.
 //
-//  How it is built, in the order the file goes:
-//    1. Pixel tools ........ packed colours, a pixel buffer, scanline polygons
-//    2. Palettes ........... the city, and the room with the lamp off / on
-//    3. The world .......... the room, the desk and the street, in metres
-//    4. Camera ............. projecting a point, and finding one under a pixel
-//    5. City ............... banded sky, blocks in three depths, the balcony
-//    6. Room ............... walls, window, desk and what is on it, then lit
-//    7. Frame .............. what moves: lights, train, plane, screen, steam
-//    8. Lifecycle .......... sizing, the 12 fps loop, visibility
-//
-//  The canvas holds one canvas pixel per art pixel, roughly 360x225 on a laptop,
-//  and CSS scales it up by a whole number of *device* pixels, so the grid is
-//  even on every screen and a frame costs next to nothing to draw.
+//  Layout of the file:
+//    1. Pixel tools ........ packed colours, pixel buffer, raster primitives
+//    2. 3D geometry ........ camera, perspective-correct UV quads, oriented boxes
+//    3. Palettes ........... twilight city, and room with lamp off / on
+//    4. World & layout ..... responsive framing around the hero card
+//    5. City & balcony ..... banded sky, 2-point rotated blocks, train, porch
+//    6. Room & desk ........ walls, floor-to-ceiling window, 3D desk, props
+//    7. Frame .............. animated stars, train, signs, fairy lights, laptop
+//    8. Lifecycle .......... integer device-pixel sizing, 12 fps loop
 (function () {
   "use strict";
 
@@ -31,26 +22,20 @@
   //  1. Pixel tools
   // =========================================================================
   var BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-
-  //  Ordered-dither threshold in (0, 1) for a pixel: comparing a fraction with
-  //  it turns a smooth ramp into the checkered bands pixel art shades with.
   function bayer(x, y) { return (BAYER[(y & 3) * 4 + (x & 3)] + 0.5) / 16; }
   function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
 
-  //  The baked layers are drawn straight into an RGBA buffer, so colours are
-  //  packed once into the 32-bit word that buffer holds (little-endian: ABGR).
   var packs = {};
   function ink(hex, alpha) {
-    var key = alpha === undefined ? hex : hex + alpha, c = packs[key];
+    var key = alpha === undefined ? hex : hex + "@" + alpha, c = packs[key];
     if (c === undefined) {
       var n = parseInt(hex.slice(1), 16), a = alpha === undefined ? 255 : alpha;
       c = packs[key] = ((a << 24) | ((n & 255) << 16) | (n & 0xff00) | (n >> 16)) >>> 0;
     }
     return c;
   }
-  var GLASS = 1;          // a pixel with no alpha: where the room is see-through
+  var GLASS = 1; // sentinel: alpha=0 pixel where window glass lets the city through
 
-  //  A colour part way to another, for the haze over distant blocks
   function toward(a, b, t) {
     var p = parseInt(a.slice(1), 16), q = parseInt(b.slice(1), 16), out = 0;
     for (var s = 16; s >= 0; s -= 8) {
@@ -59,7 +44,18 @@
     }
     return "#" + (0x1000000 + out).toString(16).slice(1);
   }
-  //  Pick from a ramp of packed colours by v in 0..1, dithered between steps
+
+  //  Clean cel-shaded ramp: mostly solid flat bands with a tight dither seam
+  //  so 3D planes stay crisp rather than noisy.
+  function cel(ramp, v, x, y, seam) {
+    var n = ramp.length - 1;
+    if (n <= 0) return ramp[0];
+    var k = clamp(v, 0, 1) * n, i = Math.floor(k), frac = k - i;
+    if (i >= n) return ramp[n];
+    if (!seam) return ramp[i + (frac > 0.5 ? 1 : 0)];
+    var s = clamp((frac - (1 - seam)) / seam, 0, 1);
+    return ramp[i + (s > bayer(x, y) ? 1 : 0)];
+  }
   function tone(ramp, v, x, y) {
     var k = clamp(v, 0, 1) * (ramp.length - 1), i = Math.floor(k);
     return ramp[Math.min(ramp.length - 1, i + (k - i > bayer(x, y) ? 1 : 0))];
@@ -83,24 +79,23 @@
     var x1 = Math.min(s.w, Math.round(x + w)), y1 = Math.min(s.h, Math.round(y + h));
     for (var j = y0; j < y1; j++) for (var i = x0; i < x1; i++) s.px[j * s.w + i] = c;
   }
-  //  Bresenham, `t` pixels thick
   function line(s, x0, y0, x1, y1, c, t) {
     t = t || 1;
     x0 = Math.round(x0); y0 = Math.round(y0); x1 = Math.round(x1); y1 = Math.round(y1);
     var dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0);
     var sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx + dy;
     for (var n = 0; n < 5000; n++) {
-      rect(s, x0 - (t >> 1), y0 - (t >> 1), t, t, c);
+      if (t === 1) {
+        if (x0 >= 0 && y0 >= 0 && x0 < s.w && y0 < s.h) s.px[y0 * s.w + x0] = c;
+      } else {
+        rect(s, x0 - (t >> 1), y0 - (t >> 1), t, t, c);
+      }
       if (x0 === x1 && y0 === y1) break;
       var e2 = 2 * err;
       if (e2 >= dy) { err += dy; x0 += sx; }
       if (e2 <= dx) { err += dx; y0 += sy; }
     }
   }
-  //  Fill a polygon a row at a time, sampling pixel centres. `paint` is a packed
-  //  colour, or a function (x, y) that returns one — 0 leaves the pixel alone.
-  //  That function is how surfaces get their texture: it finds the point of
-  //  the world under the pixel and shades that.
   function poly(s, pts, paint) {
     var n = pts.length, top = Infinity, bot = -Infinity, i, xs = [], fn = typeof paint === "function";
     for (i = 0; i < n; i++) { top = Math.min(top, pts[i][1]); bot = Math.max(bot, pts[i][1]); }
@@ -122,10 +117,15 @@
       }
     }
   }
-  //  An ellipse; with (ux, uy) its major axis can lean
+  function outlinePoly(s, pts, c) {
+    for (var i = 0; i < pts.length; i++) {
+      var a = pts[i], b = pts[(i + 1) % pts.length];
+      line(s, a[0], a[1], b[0], b[1], c);
+    }
+  }
   function oval(s, cx, cy, ra, rb, paint, ux, uy) {
     ux = ux === undefined ? 1 : ux; uy = uy || 0;
-    var fn = typeof paint === "function", m = Math.max(ra, rb);
+    var fn = typeof paint === "function", m = Math.max(ra, rb) + 1;
     for (var y = Math.floor(cy - m); y <= cy + m; y++) {
       for (var x = Math.floor(cx - m); x <= cx + m; x++) {
         var dx = x + 0.5 - cx, dy = y + 0.5 - cy, p = (dx * ux + dy * uy) / ra, q = (dy * ux - dx * uy) / rb;
@@ -135,8 +135,18 @@
       }
     }
   }
+  function ovalRing(s, cx, cy, ra, rb, c, half) {
+    // half: 0 = full, 1 = bottom arc only, -1 = top arc only
+    var steps = Math.max(20, Math.round(Math.max(ra, rb) * 8));
+    var a0 = half === 1 ? 0 : half === -1 ? Math.PI : 0;
+    var a1 = half === 1 ? Math.PI : half === -1 ? Math.PI * 2 : Math.PI * 2;
+    for (var i = 0; i <= steps; i++) {
+      var a = a0 + (a1 - a0) * i / steps;
+      dot(s, Math.round(cx + Math.cos(a) * ra), Math.round(cy + Math.sin(a) * rb), c);
+    }
+  }
 
-  //  Just the letters on the signs: 5x5, one string per row
+  //  5x5 pixel letters for neon signs
   var FONT = {
     J: ["..###", "...#.", "...#.", "#..#.", ".##.."],
     A: [".###.", "#...#", "#####", "#...#", "#...#"],
@@ -147,76 +157,135 @@
   };
 
   // =========================================================================
-  //  2. Palettes
+  //  2. Vector helpers
   // =========================================================================
-  //  The city is the same dusk in both themes; the theme switch is the lamp.
-  var SKY = ["#1b1b3f", "#272552", "#373062", "#4b386c", "#633f73", "#7e4878", "#9a5179", "#b55a77", "#cc6372", "#df6f6c", "#ee8268"];
-  var LIT = ["#bfeaff", "#8fd4ff", "#d9f7ff", "#ffe2a6", "#ff9fb4", "#a8ffdc"];
+  function vsub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+  function vdot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+  function vcross(a, b) {
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  }
+  function vnorm(a) {
+    var l = Math.sqrt(vdot(a, a)) || 1;
+    return [a[0] / l, a[1] / l, a[2] / l];
+  }
 
-  //  Per depth: the face to us (front), the face to the sunset on our right
-  //  (sun), the face away from it on our left (shade), roofs, the parapet's
-  //  line of light, and unlit glass. Some fronts in the middle distance
-  //  are washed pink by the afterglow instead (dusk). Distance drains them
-  //  all toward the sky.
+  // =========================================================================
+  //  3. Palettes (rich dusk coral vs deep cool teal/navy, crisp dark ink)
+  // =========================================================================
+  var SKY = [
+    "#181b3c", "#24224b", "#352a59", "#4b3263", "#673b69",
+    "#86456d", "#a6506e", "#c45f6c", "#dc736a", "#ec8a6f", "#f4a27c"
+  ];
+  var LIT = ["#c2f4ff", "#88dcff", "#e8fbff", "#ffe8ad", "#ffa4bc", "#9fffe0"];
+
+  //  High-contrast architectural palettes: warm sunset face vs cool deep shadow face,
+  //  with depth-graded dark outlines so near buildings snap and far ones recede.
   var BLOCKS = {
     near: {
-      front: ["#141d36", "#19233f", "#1f2a4a"], sun: ["#9a4e68", "#b45a6e", "#cc6672", "#e07a78"],
-      shade: ["#0a1022", "#0d1428"], roof: ["#2a2a4c", "#33305a", "#3e3664"],
-      rim: "#c25e74", glass: "#1a2442", sunGlass: "#5e2a48"
+      sun: ["#b65160", "#ce6569", "#e47f76", "#f29c84"],
+      front: ["#121f3a", "#182b4c", "#21385e"],
+      shade: ["#0b1428", "#101c36", "#162646"],
+      roof: ["#202646", "#2c3258", "#3a3e6c"],
+      rim: "#f49e84", rimCool: "#3a5b88",
+      glass: "#0c152a", sunGlass: "#4d233f",
+      ink: "#070c1a"
     },
     mid: {
-      front: ["#252850", "#2b2d58", "#333362"], sun: ["#a8546a", "#c4626e", "#dc7276", "#f0907e"],
-      shade: ["#1c1d40", "#212247"], roof: ["#4a3a66", "#56406e", "#66487a"],
-      rim: "#ffb79c", glass: "#202147", sunGlass: "#83395c",
-      dusk: ["#6a385c", "#7a4064", "#8a486a", "#9c5070"], duskGlass: "#46224a"
+      sun: ["#be5d6a", "#d67272", "#ea8c7d", "#f5a88c"],
+      front: ["#1c2548", "#25315c", "#303f70"],
+      shade: ["#141c3a", "#1b264a", "#23315c"],
+      roof: ["#36305a", "#453b6b", "#56487c"],
+      rim: "#ffb898", rimCool: "#516596",
+      glass: "#131936", sunGlass: "#6b3150",
+      ink: "#121530"
     }
   };
   BLOCKS.far = {};
   Object.keys(BLOCKS.mid).forEach(function (k) {
     var v = BLOCKS.mid[k];
-    BLOCKS.far[k] = Array.isArray(v) ? v.map(function (c) { return toward(c, "#8a4c78", 0.55); }) : toward(v, "#8a4c78", 0.5);
+    var mist = "#7a446d";
+    BLOCKS.far[k] = Array.isArray(v)
+      ? v.map(function (c) { return toward(c, mist, 0.56); })
+      : toward(v, mist, k === "ink" ? 0.42 : 0.54);
   });
+
   var CITY = {
-    star: ["#f2efff", "#a79fd2"], moon: ["#fff6dc", "#e6d6b0"], halo: "#3d3468",
-    leaf: ["#10242e", "#173440", "#21464f"], bloom: ["#b45a72", "#de7a7e", "#f8a48e"],
-    rail: "#0b1324", railTop: "#d26e78", porch: ["#141c30", "#1a2338", "#212b42"],
-    tower: ["#1c2850", "#213058", "#283864"], towerWin: "#34508c"
+    star: ["#f8f4ff", "#b4aad8"],
+    moon: ["#fff8e2", "#e8d6ad"],
+    halo: "#3a2e62",
+    leaf: ["#0a1c26", "#132e3b", "#1f4752"],
+    bloom: ["#be576b", "#e27a7a", "#fba88d"],
+    rail: "#091122", railMid: "#1b2e46", railTop: "#de797e",
+    porch: ["#121c30", "#1a2840", "#223450"],
+    tower: ["#152448", "#1d315c", "#274172"],
+    towerSun: ["#b85d70", "#d4757c", "#eb938a"],
+    ink: "#070c1a"
   };
 
+  //  Dark mode (lamp off): moody cool teal studio with crisp dark ink outlines,
+  //  cyan screen rim light, and warm coral bounce from the dusk window.
   var LAMP_OFF = {
-    wall: ["#0e2830", "#13323b", "#183c46"], side: ["#0b2129", "#102b34", "#15353f"],
-    ceil: ["#08171d", "#0c2027", "#112930"], floor: ["#0a1b21", "#0f252c", "#143039"], seam: "#0a1d23",
-    frame: ["#0b2229", "#123640", "#173f49", "#25606a"], rim: "#55e6bc", rimLo: "#2f9686", sill: "#c86a7a",
-    desk: ["#123540", "#17414b", "#1d4d58", "#255c66"], deskSeam: "#0e2a32", deskEdge: "#c86a7a",
-    shadow: "#0a222a", glint: "#96ffdc",
-    leaf: ["#123a38", "#1d5a4c", "#3a8c66"], pot: ["#173a4a", "#24566a", "#3f8296"],
-    metal: ["#133540", "#21535e", "#3f8a90"], inside: "#0b1c22",
-    lid: ["#10242d", "#1f3c48", "#3d6a76"], deck: ["#22434e", "#2c5260", "#3a6672"],
-    key: "#10242d", keyGlow: "#4fd8c4", pad: "#284c58",
-    mug: ["#7c3044", "#b4505a", "#d86c6c"], coffee: "#2a1512",
-    wood: ["#0f2a33", "#173a44", "#235460"],
-    books: ["#8a3a56", "#2a5878", "#b8603e", "#276656", "#4a4a80"], page: ["#6f9a96", "#8fbab4"],
-    cord: "#08161b",
-    easel: ["#2a2024", "#45302e", "#6a4838"], jar: ["#1c3c44", "#2c5a62", "#4f8a8c"], water: "#173238"
-  };
-  var LAMP_ON = {
-    wall: ["#225760", "#2b6870", "#31757c"], side: ["#1d4c55", "#245c64", "#2b6a72"],
-    ceil: ["#173f47", "#1d4a52", "#23565e"], floor: ["#1a4850", "#225860", "#2a666e"], seam: "#1c4a52",
-    frame: ["#1d4e56", "#2f7678", "#3a8688", "#6cbcb4"], rim: "#d8fff0", rimLo: "#94d8c8", sill: "#f0a0a0",
-    desk: ["#337472", "#3c8682", "#469690", "#58aaa2"], deskSeam: "#2c6866", deskEdge: "#f0a0a0",
-    shadow: "#2c6a6a", glint: "#e6fff5",
-    leaf: ["#1f5a46", "#2f8058", "#6cc27a"], pot: ["#28607a", "#3a7e94", "#62aabc"],
-    metal: ["#1d4f5a", "#2f7480", "#7cc8c8"], inside: "#fbfff4",
-    lid: ["#1c3c48", "#2f5866", "#5f909c"], deck: ["#628f98", "#8cbcc0", "#b4dcdc"],
-    key: "#2a4e5a", keyGlow: "#5fb0b4", pad: "#7aa8ae",
-    mug: ["#963244", "#d0505a", "#f07a72"], coffee: "#3a1c14",
-    wood: ["#1a4a54", "#24606a", "#33787f"],
-    books: ["#b8435a", "#3a78a8", "#e09048", "#3a9478", "#6a62b0"], page: ["#c4e4dc", "#eafff8"],
-    cord: "#163e46",
-    easel: ["#5e3e2c", "#865a3c", "#b0804e"], jar: ["#4a8a90", "#7ab8b8", "#c4ecea"], water: "#3c7880"
+    ink: "#060e18",
+    wall: ["#0a1e28", "#0f2b37", "#153846"],
+    side: ["#081822", "#0d2430", "#133140"],
+    ceil: ["#06131c", "#0a1c26", "#0f2733"],
+    floor: ["#081720", "#0d232e", "#13303d"],
+    seam: "#050f16",
+    frame: ["#091d27", "#123442", "#1c4a59", "#347b84"],
+    rim: "#6df2cb", rimLo: "#379c92", sill: "#df7880",
+    desk: ["#143a47", "#1c4d5b", "#266270", "#347c88"],
+    deskFront: "#0d2934", deskUnder: "#06141d",
+    deskSeam: "#0d2a35", deskEdge: "#e07d84",
+    shadow: "#071822", glint: "#9effe0",
+    leaf: ["#0c2f30", "#19524a", "#378a68"],
+    pot: ["#143648", "#23546b", "#41869c"],
+    metal: ["#11303d", "#20505f", "#459298", "#8eead4"],
+    inside: "#091820",
+    lid: ["#0e222e", "#1d3b4a", "#386878"],
+    deck: ["#1c3c49", "#2a5464", "#3d7282"],
+    key: "#0d1f2a", keyGlow: "#5ae8cf", pad: "#244857",
+    mug: ["#7e2d42", "#b84c58", "#e27270"], coffee: "#24110f",
+    wood: ["#0e2833", "#183e4c", "#275d6c"],
+    books: ["#943854", "#285c82", "#c4623d", "#236c5a", "#4e4c8a"],
+    page: ["#7da8a4", "#a8d2cc"],
+    cord: "#061119",
+    easel: ["#261c22", "#47312e", "#734e3c"],
+    jar: ["#193a46", "#2c5f6b", "#599ba0"], water: "#142f38",
+    tower: ["#0b1f2b", "#143242", "#224e60"]
   };
 
-  //  Every hex in a palette, packed for the buffer (arrays stay arrays)
+  //  Light mode (lamp on): bright crisp aqua-mint lamplit planes while KEEPING
+  //  deep dark ink outlines & grounded shadows so the 3D volume still snaps!
+  var LAMP_ON = {
+    ink: "#081722",
+    wall: ["#17434e", "#205863", "#2b6e78"],
+    side: ["#133944", "#1b4d58", "#25636e"],
+    ceil: ["#102f39", "#17404b", "#20525e"],
+    floor: ["#123540", "#1a4854", "#245d68"],
+    seam: "#0d2933",
+    frame: ["#133b46", "#225e68", "#347f84", "#72cac0"],
+    rim: "#dcfff2", rimLo: "#8cd8c8", sill: "#f2a09c",
+    desk: ["#296b6e", "#358080", "#459894", "#62b8ae"],
+    deskFront: "#1c4f56", deskUnder: "#0d2832",
+    deskSeam: "#1f565c", deskEdge: "#f4a49e",
+    shadow: "#143d46", glint: "#eafff7",
+    leaf: ["#174b3e", "#297454", "#66be78"],
+    pot: ["#1f526a", "#32758e", "#60acc0"],
+    metal: ["#16424e", "#286874", "#6ec2c0", "#d4fff4"],
+    inside: "#fcfff5",
+    lid: ["#163340", "#275060", "#558c9a"],
+    deck: ["#497b84", "#74a8ae", "#a8d6d8"],
+    key: "#1e404d", keyGlow: "#66c8c8", pad: "#6598a0",
+    mug: ["#922e42", "#d04e58", "#f27e74"], coffee: "#331710",
+    wood: ["#163e4a", "#225864", "#357882"],
+    books: ["#be4258", "#3576a8", "#e28c44", "#349476", "#6860b2"],
+    page: ["#bce0d8", "#e8fff8"],
+    cord: "#0d2a34",
+    easel: ["#4e3226", "#7a5036", "#ad7b4a"],
+    jar: ["#36747d", "#62a6aa", "#bceae8"], water: "#2a606a",
+    tower: ["#143844", "#225462", "#3a7c88"]
+  };
+
   function packAll(pal) {
     var out = {};
     Object.keys(pal).forEach(function (k) {
@@ -229,38 +298,31 @@
   var KSKY = SKY.map(function (c) { return ink(c); });
 
   // =========================================================================
-  //  3. The world
+  //  4. World constants
   // =========================================================================
-  //  Metres, with the eye at the origin: x to the right, y down, z away from
-  //  us. We sit at a desk a few floors up, facing a balcony window. Heights
-  //  and depths are fixed; the widths (x0, x1, left, right) are set for each
-  //  viewport by layout(), so the window keeps its place on any screen shape.
-  var ROOM = { floor: 1.15, ceil: -1.55, back: 4.2, left: -2.9, right: 2.5, thick: 0.3 };
-  var WIN = { x0: -2.1, x1: 2.15, y0: -1.25, y1: 1.0 };
-  var DESK = { y: 0.42, z: 1.45, x0: -2.7, x1: 2.4 };
-  var LAP = { hw: 0.17, deck: 0.22, lid: 0.215, t: 0.014 };
-  var STREET = 24;          // how far the street is below the eye
-  var PORCH = 1.0;          // how deep the balcony is
-  var SLACK = 10;           // extra rows under each city layer, for the scroll parallax
+  var ROOM = { floor: 1.56, ceil: -1.52, back: 3.9, left: -2.9, right: 2.5, thick: 0.34 };
+  var WIN = { x0: -2.1, x1: 2.15, y0: -1.36, y1: 1.48 };
+  var DESK = { y: 0.50, t: 0.058, z0: 1.24, z1: 2.08, x0: -1.15, x1: 1.28 };
+  var LAP = { hw: 0.215, deck: 0.27, lid: 0.265, t: 0.018 };
+  var STREET = 24;
+  var PORCH = 0.95;
+  var SLACK = 10;
 
   // =========================================================================
-  //  The room
+  //  Main factory
   // =========================================================================
-  //  opts: reduceMotion, isDark(), seededRandom(mul, add), onResizeSettled(fn)
   window.createPixelRoom = function (canvas, opts) {
     var g = canvas.getContext("2d");
     var wrap = canvas.parentNode;
     var W = 0, H = 0, sized = "";
-    var L = null;                                  // layout, see §4
+    var L = null;
     var P = LAMP_OFF, K = packAll(LAMP_OFF), dark = true;
     var cam = { cx: 0, cy: 0, f: 1 };
-    var skyArt, farArt, midArt, nearArt, porchArt, roomArt;   // baked sheets
+    var skyArt, farArt, midArt, nearArt, porchArt, roomArt;
     var blinks = [], beacons = [], stars = [], bulbs = [], signs = [];
-    var parallax = 0;                              // 0 at the hero, 1 past it
+    var parallax = 0;
 
     var rnd = opts.seededRandom(12.9898, 78.233);
-    //  A private counter over the hash, reset before every bake, so the same
-    //  viewport always gets the same city.
     var seed = 0;
     function r() { return rnd(++seed); }
     function between(a, b) { return a + r() * (b - a); }
@@ -268,95 +330,266 @@
     function hash(a, b, c) { return rnd(a * 3.17 + b * 41.3 + c * 7.91 + 0.5); }
 
     // =======================================================================
-    //  4. Camera
+    //  Camera & 3D Primitives
     // =======================================================================
-    function pr(x, y, z) { return [cam.cx + cam.f * x / z, cam.cy + cam.f * y / z]; }
-    //  The point of a plane that a pixel's centre looks at
+    function pr(x, y, z) {
+      if (z < 0.05) z = 0.05;
+      return [cam.cx + cam.f * x / z, cam.cy + cam.f * y / z];
+    }
+    function pr3(p) { return pr(p[0], p[1], p[2]); }
     function atZ(sx, sy, z) { return [(sx + 0.5 - cam.cx) * z / cam.f, (sy + 0.5 - cam.cy) * z / cam.f]; }
     function atY(sx, sy, y) {
-      var z = cam.f * y / (sy + 0.5 - cam.cy);
+      var dy = (sy + 0.5 - cam.cy);
+      var z = cam.f * y / (Math.abs(dy) < 1e-4 ? 1e-4 : dy);
       return [(sx + 0.5 - cam.cx) * z / cam.f, z];
     }
     function atX(sx, sy, x) {
-      var z = cam.f * x / (sx + 0.5 - cam.cx);
+      var dx = (sx + 0.5 - cam.cx);
+      var z = cam.f * x / (Math.abs(dx) < 1e-4 ? 1e-4 : dx);
       return [(sy + 0.5 - cam.cy) * z / cam.f, z];
     }
-    function px(z) { return cam.f / z; }         // screen pixels per metre at depth z
+    function px(z) { return cam.f / z; }
 
-    //  An axis-aligned box: its near face, the side that faces the middle of
-    //  the view, its top if it is below the eye or its underside if above.
-    //  Those faces never overlap on screen, so their order does not matter.
-    function block(s, x0, y0, z0, x1, y1, z1, f) {
-      var a = pr(x0, y0, z0), b = pr(x1, y0, z0), c = pr(x1, y1, z0), d = pr(x0, y1, z0);
-      if (f.side && x0 > 0) poly(s, [a, pr(x0, y0, z1), pr(x0, y1, z1), d], f.side);
-      if (f.side && x1 < 0) poly(s, [b, pr(x1, y0, z1), pr(x1, y1, z1), c], f.side);
-      if (f.top && y0 > 0) poly(s, [a, b, pr(x1, y0, z1), pr(x0, y0, z1)], f.top);
-      if (f.under && y1 < 0) poly(s, [d, c, pr(x1, y1, z1), pr(x0, y1, z1)], f.under);
-      if (f.front) poly(s, [a, b, c, d], f.front);
-      return { x: a[0], y: a[1], w: b[0] - a[0], h: d[1] - a[1] };
+    //  Perspective-correct UV sampler for ANY 3D quad [p0, p1, p2, p3]
+    //  where U = p1 - p0 (horizontal 0..1) and V = p3 - p0 (vertical 0..1).
+    function makeUV(p0, p1, p3, shader) {
+      var U = vsub(p1, p0), V = vsub(p3, p0);
+      var N = vcross(U, V);
+      var dON = vdot(p0, N);
+      var invU = 1 / (vdot(U, U) || 1e-9);
+      var invV = 1 / (vdot(V, V) || 1e-9);
+      return function (sx, sy) {
+        var dx = (sx + 0.5 - cam.cx) / cam.f;
+        var dy = (sy + 0.5 - cam.cy) / cam.f;
+        var denom = dx * N[0] + dy * N[1] + N[2];
+        if (Math.abs(denom) < 1e-7) return 0;
+        var t = dON / denom;
+        var rx = t * dx - p0[0], ry = t * dy - p0[1], rz = t - p0[2];
+        var u = (rx * U[0] + ry * U[1] + rz * U[2]) * invU;
+        var v = (rx * V[0] + ry * V[1] + rz * V[2]) * invV;
+        return shader(u, v, sx, sy, t);
+      };
     }
 
-    //  The hero card floats over the left and middle, so whatever should be
-    //  seen — laptop, lamp, landmark tower, the signs — lives in the right-hand
-    //  third, the easel in the strip left of the card, and the moon and the
-    //  hanging plants in the band above it. A phone has none of that room:
-    //  there the laptop sits under the card.
+    //  Draw a single 3D quad with perspective-correct UV shader & optional outline
+    function quad3(s, p0, p1, p2, p3, paint, outlineCol) {
+      var pts = [pr3(p0), pr3(p1), pr3(p2), pr3(p3)];
+      var fn = typeof paint === "function" ? makeUV(p0, p1, p3, paint) : paint;
+      poly(s, pts, fn);
+      if (outlineCol) outlinePoly(s, pts, outlineCol);
+      return pts;
+    }
+
+    //  Oriented 3D Box (`obox`):
+    //  Center (cx, cy, cz), half-sizes (hx, hy, hz), yaw (around Y), pitch (around X).
+    //  Automatically performs backface culling, renders perspective-correct faces,
+    //  and strokes crisp 1px dark outlines on all silhouette & internal corner edges.
+    //  Local axes: +X right, +Y down, +Z away from viewer.
+    var BOX_FACES = [
+      // name, vertex indices [TL, TR, BR, BL], local outward normal
+      { k: "front",  v: [0, 1, 2, 3], n: [0, 0, -1] }, // z = -hz
+      { k: "back",   v: [5, 4, 7, 6], n: [0, 0,  1] }, // z = +hz
+      { k: "left",   v: [4, 0, 3, 7], n: [-1, 0, 0] }, // x = -hx
+      { k: "right",  v: [1, 5, 6, 2], n: [1, 0,  0] }, // x = +hx
+      { k: "top",    v: [4, 5, 1, 0], n: [0, -1, 0] }, // y = -hy
+      { k: "bottom", v: [3, 2, 6, 7], n: [0,  1, 0] }  // y = +hy
+    ];
+
+    function obox(s, o) {
+      var cx = o.cx, cy = o.cy, cz = o.cz;
+      var hx = o.hx, hy = o.hy, hz = o.hz;
+      var yaw = o.yaw || 0, pitch = o.pitch || 0;
+      var cyw = Math.cos(yaw), syw = Math.sin(yaw);
+      var cpi = Math.cos(pitch), spi = Math.sin(pitch);
+
+      // Local-to-world transform: pitch around X, then yaw around Y
+      function xf(x, y, z) {
+        var y1 = y * cpi - z * spi, z1 = y * spi + z * cpi;
+        return [cx + x * cyw + z1 * syw, cy + y1, cz - x * syw + z1 * cyw];
+      }
+      function xfn(x, y, z) {
+        var y1 = y * cpi - z * spi, z1 = y * spi + z * cpi;
+        return [x * cyw + z1 * syw, y1, -x * syw + z1 * cyw];
+      }
+
+      var verts = [
+        xf(-hx, -hy, -hz), xf(hx, -hy, -hz), xf(hx, hy, -hz), xf(-hx, hy, -hz),
+        xf(-hx, -hy,  hz), xf(hx, -hy,  hz), xf(hx, hy,  hz), xf(-hx, hy,  hz)
+      ];
+      var sverts = verts.map(pr3);
+      var vis = [], edges = {}, i;
+
+      for (i = 0; i < BOX_FACES.length; i++) {
+        var bf = BOX_FACES[i];
+        var p0 = verts[bf.v[0]], n = xfn(bf.n[0], bf.n[1], bf.n[2]);
+        // Visible if outward normal faces the eye at (0,0,0) -> dot(p0, n) < 0
+        if (vdot(p0, n) >= -1e-5) continue;
+        var paint = o.faces[bf.k];
+        if (paint === undefined && o.faceFn) paint = o.faceFn(bf.k, n, verts[bf.v[0]], verts[bf.v[1]], verts[bf.v[3]]);
+        if (!paint) continue;
+        vis.push({ k: bf.k, v: bf.v, n: n, paint: paint });
+        for (var e = 0; e < 4; e++) {
+          var a = bf.v[e], b = bf.v[(e + 1) & 3];
+          var ek = a < b ? a + "_" + b : b + "_" + a;
+          edges[ek] = (edges[ek] || 0) + 1;
+        }
+      }
+
+      // Fill visible faces (convex box faces never overlap on screen)
+      for (i = 0; i < vis.length; i++) {
+        var f = vis[i];
+        var pts = [sverts[f.v[0]], sverts[f.v[1]], sverts[f.v[2]], sverts[f.v[3]]];
+        var shader = typeof f.paint === "function"
+          ? makeUV(verts[f.v[0]], verts[f.v[1]], verts[f.v[3]], f.paint)
+          : f.paint;
+        poly(s, pts, shader);
+      }
+
+      // Crisp 1px outlines: silhouette (count===1) and internal creases (count===2)
+      if (o.outline || o.crease) {
+        var outC = o.outline || o.crease;
+        var crC = o.crease || o.outline;
+        var keys = Object.keys(edges);
+        for (i = 0; i < keys.length; i++) {
+          var parts = keys[i].split("_"), va = sverts[+parts[0]], vb = sverts[+parts[1]];
+          var col = edges[keys[i]] === 1 ? outC : crC;
+          if (col) line(s, va[0], va[1], vb[0], vb[1], col);
+        }
+      }
+      return { verts: verts, sverts: sverts, vis: vis };
+    }
+
+    //  Convenience wrapper for axis-aligned box with optional 1px outlines
+    function abox(s, x0, y0, z0, x1, y1, z1, faces, outline, crease) {
+      return obox(s, {
+        cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, cz: (z0 + z1) / 2,
+        hx: (x1 - x0) / 2, hy: (y1 - y0) / 2, hz: (z1 - z0) / 2,
+        faces: faces, outline: outline, crease: crease
+      });
+    }
+
+    //  Cel-shaded vertical 3D cylinder with crisp 1px dark outlines & rim highlight
+    function cylinder(s, x, z, rad, y0, y1, ramp, lip, outlineCol, rimSide) {
+      var t = pr(x, y0, z), b = pr(x, y1, z), rx = rad * px(z);
+      var ryT = Math.max(1.2, (pr(x, y0, z - rad)[1] - pr(x, y0, z + rad)[1]) / 2);
+      var ryB = Math.max(1.2, (pr(x, y1, z - rad)[1] - pr(x, y1, z + rad)[1]) / 2);
+      var rs = rimSide === undefined ? 1 : rimSide; // +1 = lit on right, -1 = lit on left
+      var body = function (sx, sy) {
+        var u = ((sx + 0.5 - t[0]) / rx) * rs;
+        if (u > 0.68) return rimAt(sx, sy) || ramp[2];
+        if (u > 0.18) return ramp[2];
+        if (u > -0.35) return cel(ramp, 0.52 + u * 0.25, sx, sy, 0.25);
+        return ramp[0];
+      };
+      oval(s, b[0], b[1], rx, ryB, body);
+      poly(s, [[t[0] - rx, t[1]], [t[0] + rx, t[1]], [b[0] + rx, b[1]], [b[0] - rx, b[1]]], body);
+      oval(s, t[0], t[1], rx, ryT, lip || ramp[2]);
+      if (outlineCol) {
+        line(s, t[0] - rx, t[1], b[0] - rx, b[1], outlineCol);
+        line(s, t[0] + rx, t[1], b[0] + rx, b[1], outlineCol);
+        ovalRing(s, b[0], b[1], rx, ryB, outlineCol, 1);
+        ovalRing(s, t[0], t[1], rx, ryT, outlineCol, 0);
+      }
+      return { x: t[0], y: t[1], rx: rx, ry: ryT, by: b[1], ryB: ryB };
+    }
+
+    // =======================================================================
+    //  Layout (frames the hero card on desktop and stacks cleanly on mobile)
+    // =======================================================================
     function layout() {
       var wide = W >= 240;
-      cam.f = wide ? H : Math.min(H * 0.74, W * 1.6);
-      cam.cx = W / 2;
-      cam.cy = H * (wide ? 0.4 : 0.53);
-      //  the window spans the middle of a wide screen and all of a phone's
-      var span = wide ? [0.2, 0.8] : [-0.04, 1.04];
+      cam.f = wide ? H * 1.04 : Math.min(H * 0.78, W * 1.55);
+      // Slight off-center vanishing point on desktop creates natural 3D asymmetry
+      cam.cx = W * (wide ? 0.45 : 0.50);
+      cam.cy = H * (wide ? 0.40 : 0.48);
+
+      var span = wide ? [0.165, 0.875] : [-0.04, 1.04];
       WIN.x0 = (W * span[0] - cam.cx) * ROOM.back / cam.f;
       WIN.x1 = (W * span[1] - cam.cx) * ROOM.back / cam.f;
-      ROOM.left = WIN.x0 - (wide ? 0.75 : 0.4);
-      ROOM.right = WIN.x1 + 0.4;
-      DESK.x1 = (W / 2 + 24) * DESK.z / cam.f;
-      DESK.x0 = -DESK.x1;
+      ROOM.left = WIN.x0 - (wide ? 0.72 : 0.4);
+      ROOM.right = WIN.x1 + (wide ? 0.56 : 0.4);
+
+      if (wide) {
+        DESK.x0 = (W * 0.06 - cam.cx) * DESK.z0 / cam.f;
+        DESK.x1 = (W * 0.94 - cam.cx) * DESK.z0 / cam.f;
+      } else {
+        DESK.x0 = (-W * 0.62) * DESK.z0 / cam.f;
+        DESK.x1 = (W * 0.62) * DESK.z0 / cam.f;
+      }
       var ww = WIN.x1 - WIN.x0;
 
-      var lz = 0.92, lx = ((wide ? W * 0.755 : W / 2) - cam.cx) * lz / cam.f;
+      // Laptop sits in the right third on desktop, centered below card on mobile
+      var lz = wide ? 1.62 : 1.54;
+      var lx = ((wide ? W * 0.72 : W * 0.48) - cam.cx) * lz / cam.f;
       var l = {
         wide: wide,
-        lap: { x: lx, z: lz },
-        mug: { x: lx - (wide ? 0.31 : 0.27), z: lz - 0.1 },
-        lamp: { x: lx + (wide ? 0.5 : 0.62), z: lz + 0.32 },
-        books: { x: -0.74, z: 1.1 },
-        plant: { x: -0.97, z: 1.3 },
-        note: { x: -0.47, z: 0.72 },
-        posts: wide ? [WIN.x0 + ww / 3, WIN.x0 + ww * 2 / 3] : [WIN.x0 + ww * 0.2, WIN.x0 + ww * 0.8],
-        transom: -0.82
+        lap: { x: lx, z: lz, yaw: wide ? -0.12 : 0 },
+        mug: { x: lx - (wide ? 0.35 : 0.27), z: lz - 0.11 },
+        lamp: { x: lx + (wide ? 0.34 : 0.35), z: lz + 0.19 },
+        books: { x: DESK.x0 + 0.29, z: 1.72 },
+        plant: { x: DESK.x0 + 0.13, z: 1.92 },
+        note: { x: DESK.x0 + 0.55, z: 1.46 },
+        posts: wide ? [WIN.x0 + ww * 0.34, WIN.x0 + ww * 0.69] : [WIN.x0 + ww * 0.18, WIN.x0 + ww * 0.82]
       };
-      var top = DESK.y - LAP.t - LAP.lid;
-      var a = pr(lx - LAP.hw + 0.014, top + 0.013, lz), b = pr(lx + LAP.hw - 0.014, DESK.y - LAP.t - 0.024, lz);
-      l.screen = { x: Math.round(a[0]), y: Math.round(a[1]) };
-      l.screen.w = Math.round(b[0]) - l.screen.x;
-      l.screen.h = Math.round(b[1]) - l.screen.y;
+
+      // Compute exact 3D corners of the tilted & angled laptop screen
+      var lapGeom = computeLaptopScreen(l.lap);
+      l.screenPts = lapGeom.pts;       // 4 screen-space corners [TL, TR, BR, BL]
+      l.screenQuad = lapGeom.quad3;    // 4 3D world corners
+      l.screenBox = lapGeom.box;       // bounding box {x, y, w, h}
+
       var g0 = pr(WIN.x0, WIN.y0, ROOM.back + ROOM.thick), g1 = pr(WIN.x1, WIN.y1, ROOM.back + ROOM.thick);
       l.glass = { x0: g0[0], y0: g0[1], x1: g1[0], y1: g1[1] };
-      //  across the street: the block with the signs as far right as the glass
-      //  lets its roof board show, the landmark just left of it
-      l.signsAt = wide ? Math.min(W * 0.722, g1[0] - 38) : W * 0.66;
-      //  the mouth of the lamp's shade (see lamp()): the light comes from there
-      l.head = pr(l.lamp.x - 0.3, DESK.y - 0.35, l.lamp.z - 0.15);
-      l.towerAt = wide ? l.signsAt - 12 : W * 0.7;
+      l.signsAt = wide ? Math.min(W * 0.71, g1[0] - 46) : W * 0.56;
+      l.towerAt = wide ? l.signsAt - 34 : W * 0.68;
+      l.head = pr(l.lamp.x - 0.24, DESK.y - 0.38, l.lamp.z - 0.12);
       return l;
     }
-    //  What the rim light comes from: the screen with the lamp off, the lamp on
+
+    function computeLaptopScreen(lap) {
+      var yaw = lap.yaw, cyw = Math.cos(yaw), syw = Math.sin(yaw);
+      var tilt = 0.18; // lid leans back ~10 deg for unmistakable 3D angle
+      var ct = Math.cos(tilt), st = Math.sin(tilt);
+      var baseY = DESK.y - LAP.t;
+      var hw = LAP.hw - 0.018;
+      var padBot = 0.022, padTop = 0.016;
+      // Hinge runs along the back of the deck at local z = +LAP.deck * 0.5
+      var hz = LAP.deck * 0.5;
+      function lidPt(lx, hUp) {
+        var ly = -hUp * ct, lz = hz + hUp * st;
+        return [lap.x + lx * cyw + lz * syw, baseY + ly, lap.z - lx * syw + lz * cyw];
+      }
+      var p0 = lidPt(-hw, LAP.lid - padTop);
+      var p1 = lidPt( hw, LAP.lid - padTop);
+      var p2 = lidPt( hw, padBot);
+      var p3 = lidPt(-hw, padBot);
+      var pts = [pr3(p0), pr3(p1), pr3(p2), pr3(p3)];
+      var minX = Math.floor(Math.min(pts[0][0], pts[3][0]));
+      var maxX = Math.ceil(Math.max(pts[1][0], pts[2][0]));
+      var minY = Math.floor(Math.min(pts[0][1], pts[1][1]));
+      var maxY = Math.ceil(Math.max(pts[2][1], pts[3][1]));
+      return {
+        quad3: [p0, p1, p2, p3],
+        pts: pts,
+        box: { x: minX, y: minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY) }
+      };
+    }
+
     function source() {
-      var s = L.screen;
-      if (dark) return { x: s.x + s.w / 2, y: s.y + s.h / 2, reach: W * 0.5 };
-      return { x: L.head[0], y: L.head[1] + 6, reach: W * 0.75 };
+      var s = L.screenBox;
+      if (dark) return { x: s.x + s.w / 2, y: s.y + s.h / 2, reach: W * 0.45 };
+      return { x: L.head[0], y: L.head[1] + 8, reach: W * 0.70 };
     }
     function rimAt(x, y) {
-      var s = source(), dx = (x - s.x) / s.reach, dy = (y - s.y) / (s.reach * 0.7), d = Math.sqrt(dx * dx + dy * dy);
-      return d < 0.95 ? K.rim : d < 1.25 ? K.rimLo : 0;
+      var s = source(), dx = (x - s.x) / s.reach, dy = (y - s.y) / (s.reach * 0.72), d = Math.sqrt(dx * dx + dy * dy);
+      return d < 0.85 ? K.rim : d < 1.15 ? K.rimLo : 0;
     }
 
     // =======================================================================
-    //  5. City
+    //  5. City & Balcony (true 2-point perspective rotated architecture)
     // =======================================================================
+    var SUN_DIR = vnorm([-0.78, -0.22, -0.58]); // warm dusk glow from left-horizon
+
     function bakeCity() {
       seed = 4;
       blinks = []; beacons = []; stars = []; signs = [];
@@ -368,7 +601,7 @@
 
       sky(skyArt);
       var blocks = streets();
-      blocks.sort(function (a, b) { return b.z0 - a.z0; });     // far to near
+      blocks.sort(function (a, b) { return b.cz - a.cz; }); // painter's order: far to near
       blocks.forEach(drawBlock);
       track(midArt);
       if (L.wide) tree(nearArt);
@@ -376,846 +609,1345 @@
       [skyArt, farArt, midArt, nearArt, porchArt].forEach(flush);
     }
 
-    // ---- sky: dusk in flat bands from the top of the glass to the horizon
+    // ---- Sky: smooth flat bands with crisp 2px dither transitions (sample.png style)
     function sky(s) {
-      var y0 = L.glass.y0 - 4, y1 = cam.cy + 4, n = KSKY.length - 1, x, y;
+      var y0 = L.glass.y0 - 4, y1 = cam.cy + 14, n = KSKY.length - 1, x, y;
       for (y = 0; y < s.h; y++) {
         var k = clamp((y - y0) / (y1 - y0), 0, 1) * n, step = Math.floor(k);
-        var seam = clamp((k - step - 0.74) / 0.26, 0, 1);
+        var seam = clamp((k - step - 0.82) / 0.18, 0, 1);
         for (x = 0; x < s.w; x++) s.px[y * s.w + x] = KSKY[Math.min(n, step + (seam > bayer(x, y) ? 1 : 0))];
       }
-      // long thin cloud in the next band's colour
-      for (var c = 0; c < Math.round(W / 22); c++) {
-        var u = 0.3 + r() * 0.6, cy = Math.round(y0 + u * (y1 - y0) * 0.95);
-        var col = KSKY[Math.min(n, Math.round(u * n) + 1)], cx = between(-20, W), len = between(14, 46);
+      // Subtle horizontal cloud wisps in next band's colour
+      for (var c = 0; c < Math.round(W / 24); c++) {
+        var u = 0.28 + r() * 0.62, cy = Math.round(y0 + u * (y1 - y0) * 0.92);
+        var col = KSKY[Math.min(n, Math.round(u * n) + 1)], cx = between(-20, W), len = between(16, 48);
         rect(s, cx, cy, len, 1, col);
-        if (r() > 0.5) rect(s, cx + between(3, 8), cy + 1, len - between(8, 14), 1, col);
+        if (r() > 0.45) rect(s, cx + between(4, 10), cy + 1, len - between(8, 16), 1, col);
       }
       var gw = L.glass.x1 - L.glass.x0, gh = cam.cy - L.glass.y0;
-      moon(s, L.glass.x0 + gw * (L.wide ? 0.62 : 0.22), L.glass.y0 + gh * (L.wide ? 0.12 : 0.22));
-      for (var i = 0; i < Math.round(gw * gh / 700); i++) {
+      moon(s, L.glass.x0 + gw * (L.wide ? 0.83 : 0.42), L.glass.y0 + gh * (L.wide ? 0.18 : 0.24));
+      for (var i = 0; i < Math.round(gw * gh / 650); i++) {
         var st = {
-          x: Math.floor(L.glass.x0 + r() * gw), y: Math.floor(L.glass.y0 + Math.pow(r(), 1.7) * gh * 0.75),
-          p: r() * 6.28, v: 0.4 + r() * 1.4, big: r() > 0.88
+          x: Math.floor(L.glass.x0 + r() * gw),
+          y: Math.floor(L.glass.y0 + Math.pow(r(), 1.65) * gh * 0.72),
+          p: r() * 6.28, v: 0.4 + r() * 1.4, big: r() > 0.86
         };
-        dot(s, st.x, st.y, ink(r() > 0.6 ? CITY.star[0] : CITY.star[1]));
-        if (st.big || r() > 0.65) stars.push(st);
+        dot(s, st.x, st.y, ink(r() > 0.55 ? CITY.star[0] : CITY.star[1]));
+        if (st.big || r() > 0.62) stars.push(st);
       }
     }
 
     function moon(s, x, y) {
-      var R = L.wide ? 6 : 5, halo = ink(CITY.halo), lit = ink(CITY.moon[0]), edge = ink(CITY.moon[1]);
-      for (var j = -14; j <= 14; j++) {
-        for (var i = -14; i <= 14; i++) {
+      var R = L.wide ? 5.2 : 4.6, halo = ink(CITY.halo), lit = ink(CITY.moon[0]), edge = ink(CITY.moon[1]);
+      for (var j = -10; j <= 10; j++) {
+        for (var i = -10; i <= 10; i++) {
           var d = Math.sqrt(i * i + j * j);
-          if (d > R + 1 && 0.5 - (d - R) / 16 > bayer(x + i, y + j)) dot(s, x + i, y + j, halo);
+          if (d > R + 1 && 0.36 - (d - R) / 14 > bayer(x + i, y + j)) dot(s, x + i, y + j, halo);
         }
       }
-      for (j = -R; j <= R; j++) {
-        for (i = -R; i <= R; i++) {
-          var a = i * i + j * j, b = (i - 2.6) * (i - 2.6) + (j + 1.8) * (j + 1.8);
-          if (a <= R * R + 1 && b > (R - 0.7) * (R - 0.7)) dot(s, x + i, y + j, a > (R - 1.2) * (R - 1.2) ? edge : lit);
+      for (j = -6; j <= 6; j++) {
+        for (i = -6; i <= 6; i++) {
+          var a = i * i + j * j, b = (i - 2.3) * (i - 2.3) + (j + 1.1) * (j + 1.1);
+          if (a <= R * R && b > (R - 0.5) * (R - 0.5)) {
+            dot(s, x + i, y + j, a > (R - 1.1) * (R - 1.1) ? edge : lit);
+          }
         }
       }
     }
 
-    // ---- the blocks: three rows across the street, and the landmark
-    //  Each row is laid along x at its own depth, wide enough to fill the
-    //  glass; the near row keeps a gap in the middle to look down.
+    // ---- City layout: 3 depth tiers of rotated 2-point-perspective towers
     function streets() {
       var out = [], gl = L.glass;
-      function row(kind, z0, z1, w0, w1, h0, h1, gap) {
-        var z = (z0 + z1) / 2, xa = (gl.x0 - 40 - cam.cx) * z / cam.f, xb = (gl.x1 + 40 - cam.cx) * z / cam.f;
+      function row(kind, z0, z1, w0, w1, h0, h1, gap, yawMin, yawMax) {
+        var z = (z0 + z1) / 2;
+        var xa = (gl.x0 - 46 - cam.cx) * z / cam.f, xb = (gl.x1 + 46 - cam.cx) * z / cam.f;
         for (var x = xa; x < xb;) {
-          var bw = between(w0, w1);
-          out.push({ kind: kind, x0: x, x1: x + bw, z0: between(z0, z1), h: between(h0, h1) });
-          x += bw + (r() < gap ? between(2, bw * 0.7) : between(0.4, 1.2));
+          var bw = between(w0, w1), bd = bw * between(0.75, 1.35);
+          var cz = between(z0, z1);
+          // Rotate every building 18..34 deg so both sunlit and shaded faces show boldly!
+          var sign = r() > 0.32 ? 1 : -1;
+          var yaw = sign * between(yawMin, yawMax);
+          out.push({ kind: kind, cx: x + bw / 2, cz: cz, w: bw, d: bd, h: between(h0, h1), yaw: yaw });
+          x += bw + (r() < gap ? between(2, bw * 0.6) : between(0.6, 2.2));
         }
       }
-      row("far", 240, 420, 18, 46, 28, 80, 0.15);
-      row("mid", 85, 150, 10, 24, 16, 40, 0.3);
+      row("far", 225, 385, 18, 42, 24, 62, 0.22, 0.25, 0.52);
+      row("mid", 88, 152, 11, 22, 18, 36, 0.32, 0.28, 0.55);
 
-      //  The landmark: a stepped glass tower, far enough right to clear the card.
-      //  The near block with the signs hides its foot, so its height is set
-      //  from the screen: the lit tiers step up the pane above the transom and
-      //  the spire tops out just under the head of the window.
-      var lx = (L.towerAt - cam.cx) * 135 / cam.f, top = L.glass.y0, low = pr(0, L.transom, ROOM.back)[1];
-      function tall(row, z) { return STREET - (row - cam.cy) * z / cam.f; }
-      [[9, 0.92], [7, 0.7], [5, 0.5], [3, 0.33]].forEach(function (t, i) {
-        var z = 135 + (9 - t[0]) * 0.8;
-        out.push({ kind: "mid", tower: true, tier: i, x0: lx - t[0], x1: lx + t[0], z0: z, h: tall(top + (low - top) * t[1], z), d: t[0] * 1.6 });
+      // Stepped landmark skyscraper, angled in 2-point perspective, rising cleanly into the sky
+      var lx = (L.towerAt - cam.cx) * 128 / cam.f;
+      var top = L.glass.y0 + 10, low = cam.cy - 2;
+      function tall(rowY, z) { return STREET - (rowY - cam.cy) * z / cam.f; }
+      [[9.0, 0.90], [7.0, 0.68], [5.0, 0.48], [3.0, 0.30]].forEach(function (t, i) {
+        out.push({
+          kind: "mid", tower: true, tier: i,
+          cx: lx, cz: 128, w: t[0] * 1.9, d: t[0] * 1.6,
+          h: tall(top + (low - top) * t[1], 128), yaw: 0.38
+        });
       });
-      out.push({ kind: "mid", spire: true, x0: lx, z0: 140.5, h: tall(top + (low - top) * 0.08, 140.5), foot: tall(top + (low - top) * 0.33, 140.5) });
+      out.push({
+        kind: "mid", spire: true, cx: lx, cz: 128,
+        h: tall(top + (low - top) * 0.08, 128),
+        foot: tall(top + (low - top) * 0.30, 128)
+      });
 
-      //  The near row, with the block that carries the signs at the right
-      var mz = 34, mx = (L.signsAt - cam.cx) * mz / cam.f;
-      var roofRow = cam.cy + (pr(0, L.transom, ROOM.back)[1] - cam.cy) * 1.0 - 4;
-      var mark = { kind: "near", mark: true, x0: mx, x1: mx + 5.2, z0: mz, h: STREET - (roofRow - cam.cy) * mz / cam.f, d: 22 };
-      out.push(mark);
-      var nz = 32, xa = (gl.x0 - 40 - cam.cx) * nz / cam.f, xb = (gl.x1 + 40 - cam.cx) * nz / cam.f;
+      // Near landmark block carrying the JAZZ blade sign and CAFE rooftop board
+      var mz = 36, mx = (L.signsAt - cam.cx) * mz / cam.f;
+      var roofRow = L.glass.y0 + (cam.cy - L.glass.y0) * (L.wide ? 0.50 : 0.46);
+      out.push({
+        kind: "near", mark: true,
+        cx: mx + 3.6, cz: mz + 5, w: 8.6, d: 10.5,
+        h: STREET - (roofRow - cam.cy) * mz / cam.f, yaw: 0.30
+      });
+
+      // Near street blocks (keep center canyon open to view mid-city & train)
+      var nz = 34, xa = (gl.x0 - 38 - cam.cx) * nz / cam.f, xb = (gl.x1 + 38 - cam.cx) * nz / cam.f;
       for (var x = xa; x < xb;) {
-        var bw = between(7, 16), z0 = between(28, 38);
-        var clear = x + bw < mx - 1.5 - (x > 0 ? 6 : 0) || x > mx + 5.2 + 2;
-        if (clear && Math.abs(x + bw / 2) > 4) out.push({ kind: "near", x0: x, x1: x + bw, z0: z0, h: between(16, 36) });
-        x += bw + between(1.5, 5);
+        var bw = between(8.5, 15.0), bd = bw * between(0.85, 1.3), cz = between(30, 42);
+        var cx = x + bw / 2;
+        var clearMark = cx + bw * 0.6 < mx - 2.5 || cx - bw * 0.6 > mx + 9.2;
+        if (clearMark && Math.abs(cx) > 4.6) {
+          var isVending = cx > 0 && r() > 0.55;
+          out.push({
+            kind: "near", cx: cx, cz: cz, w: bw, d: bd,
+            h: between(16, 29), yaw: cx < 0 ? between(0.24, 0.48) : -between(0.22, 0.44),
+            glowShop: isVending
+          });
+        }
+        x += bw + between(2.8, 6.5);
       }
       return out;
     }
 
     function drawBlock(b) {
-      var s = b.kind === "far" ? farArt : b.kind === "mid" ? midArt : nearArt, k = KB[b.kind];
+      var s = b.kind === "far" ? farArt : b.kind === "mid" ? midArt : nearArt;
+      var k = KB[b.kind];
       if (b.spire) {
-        var tip = pr(b.x0, STREET - b.h, b.z0), foot = pr(b.x0, STREET - b.foot, b.z0);
-        line(s, tip[0], tip[1], foot[0], foot[1], ink("#5b4788"));
+        var tip = pr(b.cx, STREET - b.h, b.cz), foot = pr(b.cx, STREET - b.foot, b.cz);
+        line(s, tip[0], tip[1], foot[0], foot[1], ink("#6e569c"));
         beacons.push({ art: "mid", x: Math.round(tip[0]), y: Math.round(tip[1]), p: 0.2, big: true });
         return;
       }
+
       b.top = STREET - b.h;
-      b.z1 = b.z0 + (b.d || (b.x1 - b.x0) * between(0.8, 1.6));
+      var bot = STREET + 6;
       b.id = Math.floor(r() * 997);
-      b.floorH = b.tower ? 3.2 : b.kind === "near" ? between(2.8, 3.2) : between(3, 3.8);
-      b.bay = b.tower ? 1.6 : b.kind === "near" ? between(1.4, 2) : between(1.8, 3.2);
-      b.style = b.tower ? 0 : Math.floor(r() * 3);
-      b.busy = b.tower ? 0.22 : b.kind === "far" ? between(0.05, 0.14) : b.kind === "near" ? between(0.28, 0.5) : between(0.12, 0.38);
+      b.floorH = b.tower ? 3.2 : b.kind === "near" ? between(2.6, 3.1) : between(3.0, 3.8);
+      b.bay = b.tower ? 1.7 : b.kind === "near" ? between(1.4, 2.0) : between(1.8, 3.0);
+      // 0: punched office, 1: horizontal louvered ribbons (sample.png coral tower), 2: tall vertical glass
+      b.style = b.tower ? 1 : Math.floor(r() * 3);
+      b.busy = b.tower ? 0.26 : b.kind === "far" ? between(0.06, 0.14) : b.kind === "near" ? between(0.26, 0.48) : between(0.14, 0.36);
       var tone1 = pick(LIT), tone2 = pick(LIT);
       b.lit = ink(tone1); b.lit2 = ink(tone2); b.litHex = tone1;
-      b.dusk = !b.tower && b.kind !== "near" && r() < 0.45;
-      var front = b.tower ? CITY.tower.map(function (c) { return ink(c); }) : b.dusk ? k.dusk : k.front;
-      block(s, b.x0, b.top, b.z0, b.x1, STREET + 4, b.z1, {
-        front: facade(b, front, "front"),
-        side: facade(b, b.x0 > 0 ? k.sun : k.shade, b.x0 > 0 ? "sun" : "shade"),
-        top: roof(b)
+
+      var res = obox(s, {
+        cx: b.cx, cy: (b.top + bot) / 2, cz: b.cz,
+        hx: b.w / 2, hy: (bot - b.top) / 2, hz: b.d / 2,
+        yaw: b.yaw,
+        faces: {},
+        faceFn: function (faceName, normal) {
+          if (faceName === "top") return roofShader(b, k);
+          if (faceName === "bottom") return 0;
+          var sunDot = vdot(normal, SUN_DIR);
+          var isSun = sunDot > 0.22;
+          var isDeep = sunDot < -0.25;
+          var faceW = (faceName === "front" || faceName === "back") ? b.w : b.d;
+          var ramp = b.tower
+            ? (isSun ? CITY.towerSun.map(function (c) { return ink(c); }) : CITY.tower.map(function (c) { return ink(c); }))
+            : (isSun ? k.sun : isDeep ? k.shade : k.front);
+          var glass = isSun ? k.sunGlass : k.glass;
+          var rim = isSun ? k.rim : (b.tower ? ink("#ffcf87") : k.rimCool);
+          return facadeShader(b, faceName, faceW, ramp, glass, rim, isSun);
+        },
+        outline: k.ink,
+        crease: k.ink
       });
+
+      // Sunlit roof parapet highlight on landmark tiers
       if (b.tower) {
-        var e = pr(b.x0, b.top, b.z0), e2 = pr(b.x1, b.top, b.z0);
-        rect(s, e[0], e[1], e2[0] - e[0], 1, ink(b.tier > 1 ? "#ffcf87" : "#ffb79c"));
+        var sv = res.sverts;
+        var hl = ink(b.tier > 1 ? "#ffcf87" : "#ffb79c");
+        line(s, sv[0][0], sv[0][1] + 1, sv[1][0], sv[1][1] + 1, hl);
+        line(s, sv[4][0], sv[4][1] + 1, sv[0][0], sv[0][1] + 1, hl);
         return;
       }
-      if (b.mark) { signsFor(b); return; }
+      if (b.mark) { signsFor(b, res); return; }
       if (b.kind !== "far") rooftop(s, b);
     }
 
-    //  The shader for one face of a block. u runs along the face, v down from
-    //  the roof, both in metres; windows are worked out from them, so they sit
-    //  in perspective on side faces as well as on fronts.
-    function facade(b, ramp, face) {
-      var k = KB[b.kind], plane = face === "sun" ? b.x0 : b.x1;
-      var glass = face === "sun" ? k.sunGlass : face === "front" && b.dusk ? k.duskGlass : k.glass;
-      var rim = face === "shade" ? ramp[1] : k.rim;
-      return function (sx, sy) {
-        var u, v, z, p;
-        if (face === "front") { p = atZ(sx, sy, b.z0); u = p[0] - b.x0; v = p[1] - b.top; z = b.z0; }
-        else { p = atX(sx, sy, plane); u = p[1] - b.z0; v = p[0] - b.top; z = p[1]; }
-        if (v < 0.45) return rim;                               // the parapet catches the light
-        var lit = windowAt(b, face, u, v, z, sx, sy);
-        if (lit) return lit === 1 ? glass : lit;
-        return tone(ramp, 1 - v / (b.h * 0.9), sx, sy);        // a little lighter toward the sky
+    function roofShader(b, k) {
+      return function (u, v, sx, sy) {
+        if (u < 0.08 || u > 0.92 || v < 0.08 || v > 0.92) return (u < 0.08 || v > 0.92) ? k.rim : k.roof[0];
+        return cel(k.roof, 0.25 + (1 - v) * 0.65, sx, sy, 0.22);
       };
     }
 
-    //  0 for wall, 1 for unlit glass, or the colour of a lit window
-    var PANES = [[0.18, 0.82, 0.3, 0.74], [0.08, 1, 0.34, 0.7], [0.3, 0.7, 0.12, 0.9]];   // punched, ribbon, tall
-    function windowAt(b, face, u, v, z, sx, sy) {
-      var fl, bay, inside, f = face === "front" ? 0 : 500, wu = 0, wv = 0;
-      if (px(z) * b.floorH < 3.2) {                             // too far for real windows: a dotted grid
-        if ((sy & 1) || (sx + (sy >> 1)) % 3) return 0;
+    var PANES = [
+      [0.18, 0.82, 0.26, 0.74], // punched office
+      [0.06, 0.94, 0.34, 0.68], // horizontal ribbon / louvers
+      [0.26, 0.74, 0.12, 0.88]  // tall architectural windows
+    ];
+
+    function facadeShader(b, faceName, faceW, ramp, glass, rim, isSun) {
+      var faceSalt = faceName === "front" ? 0 : faceName === "left" ? 311 : faceName === "right" ? 619 : 911;
+      var totalH = STREET + 6 - b.top;
+      return function (u, v, sx, sy, z) {
+        var um = u * faceW, vm = v * totalH;
+        // Parapet / roof cornice catches bright edge light
+        if (vm < 0.55) return rim;
+        // Occasional bright lower storefront/vending block like sample.png
+        if (b.glowShop && !isSun && vm > b.h * 0.58 && vm < b.h * 0.88 && u > 0.1 && u < 0.9) {
+          var row = Math.floor((vm - b.h * 0.58) / 1.6), col = Math.floor(u * 10);
+          if ((vm - b.h * 0.58) % 1.6 < 0.35) return ink("#52a8d8");
+          return ((col + row) & 1) ? ink("#d8fbff") : ink("#a2e6ff");
+        }
+        // Horizontal architectural band every few floors on tall towers
+        var w = windowAt(b, faceSalt, um, vm, z, sx, sy, isSun);
+        if (w) return w === 1 ? glass : w;
+        // Clean flat cel shading vertically along the tower (lighter toward sky)
+        return cel(ramp, clamp(1 - vm / (b.h * 1.05), 0, 1), sx, sy, 0.20);
+      };
+    }
+
+    function windowAt(b, faceSalt, u, v, z, sx, sy, isSun) {
+      var fl, bay, inside, wu = 0, wv = 0;
+      if (px(z) * b.floorH < 3.0) {
+        if ((sy & 1) || ((sx + (sy >> 1)) % 3)) return 0;
         fl = sy >> 1; bay = Math.floor(sx / 3);
         inside = true;
       } else {
         var fv = v / b.floorH, fu = u / b.bay;
         fl = Math.floor(fv); fv -= fl;
         bay = Math.floor(fu); fu -= bay;
-        var box = PANES[b.style];                               // [u0, u1, v0, v1] within a bay and a floor
+        var box = PANES[b.style];
         inside = fu > box[0] && fu < box[1] && fv > box[2] && fv < box[3];
         wu = (fu - box[0]) / (box[1] - box[0]);
         wv = (fv - box[2]) / (box[3] - box[2]);
       }
       if (!inside) return 0;
-      var h = hash(b.id + f, fl, bay);
+      var h = hash(b.id + faceSalt, fl, bay);
       if (h < b.busy) {
-        if (px(z) * b.floorH > 12) {                            // close enough to see into
-          if (b.style !== 1 && Math.abs(wu - 0.5) < 0.07) return 1;
-          if (wv < 0.15 + hash(b.id, fl, bay + 4) * 0.4) return (sy & 1) ? 1 : b.lit2;
+        if (px(z) * b.floorH > 11) {
+          if (b.style !== 1 && Math.abs(wu - 0.5) < 0.08) return 1;
+          if (wv < 0.18 + hash(b.id, fl, bay + 4) * 0.35) return (sy & 1) ? 1 : b.lit2;
         }
-        return hash(b.id + 3, fl, bay) > 0.8 ? b.lit2 : b.lit;
+        return hash(b.id + 3, fl, bay) > 0.78 ? b.lit2 : b.lit;
       }
-      if (h > 0.985 && face !== "sun" && blinks.length < 1500) {
-        blinks.push({ art: b.kind, x: sx, y: sy, c: b.litHex, p: hash(b.id, fl, bay + 9) * 40, v: 7 + hash(b.id, bay, fl) * 16 });
+      if (h > 0.986 && !isSun && blinks.length < 1200) {
+        blinks.push({
+          art: b.kind, x: sx, y: sy, c: b.litHex,
+          p: hash(b.id, fl, bay + 9) * 40, v: 7 + hash(b.id, bay, fl) * 16
+        });
       }
       return 1;
     }
 
-    function roof(b) {
-      var k = KB[b.kind];
-      return function (sx, sy) {
-        var p = atY(sx, sy, b.top);
-        var edge = Math.min(p[0] - b.x0, b.x1 - p[0], p[1] - b.z0, b.z1 - p[1]);
-        if (edge < 0.4) return k.rim;
-        return tone(k.roof, 0.3 + (p[1] - b.z0) / (b.z1 - b.z0) * 0.6, sx, sy);
-      };
-    }
-
-    //  On the roof: a water tower, a plant room, an aerial with a red light
+    //  3D rooftop structures: water towers, penthouses, AC boxes, aerials (all outlined!)
     function rooftop(s, b) {
-      var k = KB[b.kind], roll = r(), w = b.x1 - b.x0, d = b.z1 - b.z0;
-      var x = b.x0 + between(1, Math.max(1.2, w - 4)), z = b.z0 + between(1, Math.max(1.2, d - 4));
-      if (roll > 0.55 && w > 6) {
-        var legs = b.top - 1.8;
-        [0.2, 1.2, 2.2].forEach(function (lx) {
-          var a = pr(x + lx, b.top, z), c = pr(x + lx, legs, z);
-          line(s, a[0], a[1], c[0], c[1], k.front[0]);
+      var k = KB[b.kind], roll = r();
+      var ox = b.cx + between(-b.w * 0.16, b.w * 0.16);
+      var oz = b.cz + between(-b.d * 0.14, b.d * 0.14);
+      if (roll > 0.56 && b.w > 7) {
+        var legs = b.top - 1.9;
+        [-1.0, 0, 1.0].forEach(function (dx) {
+          var a = pr(ox + dx, b.top, oz), c = pr(ox + dx, legs, oz);
+          line(s, a[0], a[1], c[0], c[1], k.ink);
         });
-        block(s, x, legs - 2.4, z, x + 2.4, legs, z + 2.4, { front: tank(x, z, 2.4), side: k.shade[0], top: k.roof[0] });
-        var cap = pr(x + 1.2, legs - 3.4, z + 1.2), l0 = pr(x - 0.15, legs - 2.4, z), l1 = pr(x + 2.55, legs - 2.4, z);
+        obox(s, {
+          cx: ox, cy: legs - 1.3, cz: oz, hx: 1.3, hy: 1.3, hz: 1.3, yaw: b.yaw,
+          faces: { front: k.front[2], left: k.sun[1], right: k.shade[1], top: k.roof[2] },
+          outline: k.ink, crease: k.ink
+        });
+        var cap = pr(ox, legs - 3.6, oz), l0 = pr(ox - 1.6, legs - 2.5, oz), l1 = pr(ox + 1.6, legs - 2.5, oz);
         poly(s, [cap, l1, l0], k.roof[1]);
-        line(s, cap[0], cap[1], l1[0], l1[1], k.rim);
-      } else if (roll > 0.25) {
-        block(s, x, b.top - 2, z, x + between(2, 4), b.top, z + 2.5, { front: k.front[2], side: k.shade[1], top: k.roof[2] });
+        outlinePoly(s, [cap, l1, l0], k.ink);
+        line(s, cap[0], cap[1], l0[0], l0[1], k.rim);
+      } else if (roll > 0.24) {
+        obox(s, {
+          cx: ox, cy: b.top - 1.2, cz: oz, hx: between(1.3, 2.3), hy: 1.2, hz: between(1.2, 2.0), yaw: b.yaw,
+          faces: { front: k.front[2], left: k.sun[1], right: k.shade[0], top: k.roof[2] },
+          outline: k.ink, crease: k.ink
+        });
       } else {
-        var bottom = pr(x, b.top, z), tip = pr(x, b.top - between(6, 12), z);
-        line(s, bottom[0], bottom[1], tip[0], tip[1], k.front[1]);
+        var bottom = pr(ox, b.top, oz), tip = pr(ox, b.top - between(6, 13), oz);
+        line(s, bottom[0], bottom[1], tip[0], tip[1], k.ink);
         beacons.push({ art: b.kind, x: Math.round(tip[0]), y: Math.round(tip[1]), p: r() * 2 });
       }
     }
-    //  A round tank: lit on the side to the sunset, banded with hoops
-    function tank(x, z, w) {
-      var k = KB.near;
-      return function (sx, sy) {
-        var p = atZ(sx, sy, z), u = (p[0] - x) / w;
-        if (sy % 4 === 0) return k.front[0];
-        return u > 0.72 ? k.sun[1] : u > 0.5 ? k.sun[0] : tone(k.roof, 0.6 - u, sx, sy);
-      };
-    }
 
-    //  The block on the right with the signs: a JAZZ blade hung off its
-    //  corner and a CAFE board on legs on its roof. The faces are painted per
-    //  frame, since they flicker; only what holds them up is baked.
-    function signsFor(b) {
-      var blade = pr(b.x0 - 1.6, b.top + 1.4 * (34 / b.z0) + 1.2, b.z0 - 0.6);
-      signs.push({ word: "JAZZ", x: Math.round(blade[0]), y: Math.round(blade[1]), w: 11, h: 35, ink: "#ff5fa8", edge: "#53f0e4" });
-      rect(nearArt, blade[0] + 11, blade[1] + 1, 2, 34, ink("#0a0614"));          // its thickness
-      var w = 27, h = 9, foot = pr(b.x0 + 0.4, b.top, b.z0 + 1.2), x = Math.round(foot[0]);
-      var y = Math.round(foot[1]) - h - 4, leg = KB.near.front[0];
-      rect(nearArt, x + 3, y + h, 1, 4, leg);
-      rect(nearArt, x + w - 4, y + h, 1, 4, leg);
-      rect(nearArt, x + 3, y + h + 2, w - 6, 1, leg);
-      rect(nearArt, x + 1, y + 1, w, h, ink("#3a1c14"));                          // its back, offset
-      signs.push({ word: "CAFE", x: x, y: y, w: w, h: h, across: true, ink: "#fff0c8", edge: "#ffc070", fill: "#f0843a" });
-    }
-
-    //  The elevated line, between the mid blocks and the near ones
-    var RAIL = { z: 55, y: STREET - 17 };
-    function track(s) {
-      var a = pr(-200, RAIL.y, RAIL.z), deck = Math.max(2, Math.round(px(RAIL.z) * 0.6));
-      rect(s, 0, a[1], s.w, 1, ink("#c25e74"));
-      rect(s, 0, a[1] + 1, s.w, deck, ink("#121a30"));
-      for (var x = -120; x < 120; x += 14) {
-        var p = pr(x, RAIL.y, RAIL.z);
-        if (p[0] > -4 && p[0] < s.w + 4) rect(s, p[0], p[1] + deck, Math.max(2, px(RAIL.z) * 0.9), s.h, ink("#121a30"));
+    //  The JAZZ neon blade and CAFE rooftop board on the near landmark block
+    function signsFor(b, res) {
+      // Anchor the vertical JAZZ blade off the building's near-left corner, clear of the right mullion
+      var corner = res.verts[0];
+      var blade = pr(corner[0] - 1.4, corner[1] + 2.4, corner[2] - 0.3);
+      var bx = Math.round(blade[0]), by = Math.round(blade[1]);
+      if (L.wide) {
+        var minX = Math.ceil(pr(L.posts[1] + 0.06, 0, ROOM.back)[0]) + 4;
+        if (bx < minX) bx = minX;
       }
+      // Steel mounting brackets connecting blade to the building wall
+      rect(nearArt, bx + 11, by + 6, 4, 2, KB.near.ink);
+      rect(nearArt, bx + 11, by + 26, 4, 2, KB.near.ink);
+      // 3D extruded housing depth behind the neon sign
+      rect(nearArt, bx + 11, by + 1, 2, 34, KB.near.ink);
+      signs.push({ word: "JAZZ", x: bx, y: by, w: 11, h: 35, ink: "#ff66ae", edge: "#5cf5e8" });
+
+      // Elevated CAFE rooftop board on outlined steel frame legs
+      var w = 29, h = 10;
+      var foot = pr(b.cx - 0.6, b.top, b.cz - b.d * 0.2);
+      var x = Math.round(foot[0] - w * 0.42), y = Math.round(foot[1]) - h - 5;
+      var leg = KB.near.ink;
+      rect(nearArt, x + 3, y + h, 2, 6, leg);
+      rect(nearArt, x + w - 5, y + h, 2, 6, leg);
+      rect(nearArt, x + 3, y + h + 2, w - 6, 1, leg);
+      // 3D thickness + dark outline backing
+      rect(nearArt, x - 1, y - 1, w + 3, h + 3, leg);
+      rect(nearArt, x + w, y + 1, 2, h, ink("#6a2c18"));
+      signs.push({ word: "CAFE", x: x, y: y, w: w, h: h, across: true, ink: "#fff4d0", edge: "#ffca7a", fill: "#eb7e38" });
     }
 
-    //  A street tree reaching in at the top left of the glass: a diagonal
-    //  sweep of foliage. Leaves are speckle, not shapes — a coarse noise for
-    //  the clusters, a fine one for single leaves — dark teal in the body and
-    //  flecked with sunset on the side that faces the sky.
-    function tree(s) {
-      var ox = Math.round(L.glass.x0) - 2, oy = Math.round(L.glass.y0) - 2;
-      var w = Math.round((L.glass.x1 - L.glass.x0) * 0.24), h = Math.round((cam.cy - L.glass.y0) * 0.75);
-      var x0 = w, y0 = -3, x1 = -3, y1 = h, len = Math.sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
-      var nx = -(y1 - y0) / len, ny = (x1 - x0) / len;
-      if (nx + ny < 0) { nx = -nx; ny = -ny; }
-      var leaf = CITY.leaf.map(function (c) { return ink(c); }), bloom = CITY.bloom.map(function (c) { return ink(c); });
-      line(s, ox + x1, oy + y1 - 6, ox + w * 0.55, oy + h * 0.3, leaf[0], 2);
-      for (var y = 0; y < h + 4; y++) {
-        for (var x = 0; x < w + 4; x++) {
-          var side = (x - x0) * nx + (y - y0) * ny;
-          var u = clamp(((x - x0) * (x1 - x0) + (y - y0) * (y1 - y0)) / (len * len), 0, 1);
-          var thick = 9 + 7 * Math.sin(u * 3.14) - u * 3;
-          var cluster = rnd(Math.floor(x / 3) * 17.3 + Math.floor(y / 3) * 91.7 + 401);
-          var fleck = rnd(x * 7.1 + y * 33.9 + 977);
-          var v = 1 - Math.abs(side) / thick + (cluster - 0.5) * 0.9 + (fleck - 0.5) * 0.35;
-          if (v < 0.25) continue;
-          var sun = side / thick + (fleck - 0.5) * 0.6;
-          dot(s, ox + x, oy + y, sun > 0.35 ? bloom[sun > 0.75 ? 2 : sun > 0.52 ? 1 : 0]
-            : leaf[clamp(Math.floor(v * 1.6 + bayer(x, y) * 0.8), 0, 2)]);
+    //  Elevated concrete train viaduct with outlined piers & sunlit top edge
+    var RAIL = { z: 58, y: STREET - 17.5 };
+    function track(s) {
+      var a = pr(-200, RAIL.y, RAIL.z), deck = Math.max(3, Math.round(px(RAIL.z) * 0.85));
+      var inkc = KB.mid.ink;
+      rect(s, 0, a[1] - 1, s.w, 1, inkc);
+      rect(s, 0, a[1], s.w, 1, ink("#d9727c"));
+      rect(s, 0, a[1] + 1, s.w, deck, ink("#16213c"));
+      rect(s, 0, a[1] + deck + 1, s.w, 1, inkc);
+      for (var x = -130; x < 130; x += 15) {
+        var p = pr(x, RAIL.y, RAIL.z);
+        var pw = Math.max(3, Math.round(px(RAIL.z) * 1.0));
+        if (p[0] > -6 && p[0] < s.w + 6) {
+          rect(s, p[0] - 1, p[1] + deck + 1, pw + 2, s.h, inkc);
+          rect(s, p[0], p[1] + deck + 1, pw, s.h, ink("#182442"));
+          rect(s, p[0], p[1] + deck + 1, 1, s.h, ink("#2a3d66"));
         }
       }
     }
 
-    //  Our own balcony, just past the glass: a tiled floor running away from us
-    //  and a railing at its edge. It is part of our building, so it does not
-    //  slide with the parallax.
-    function porch(s) {
-      var z0 = ROOM.back + ROOM.thick, z1 = z0 + PORCH, y = ROOM.floor, top = y - 1.0;
-      var tiles = CITY.porch.map(function (c) { return ink(c); }), seam = ink("#0b1324");
-      poly(s, [pr(WIN.x0 - 1, y, z1), pr(WIN.x1 + 1, y, z1), pr(WIN.x1 + 1, y, z0), pr(WIN.x0 - 1, y, z0)], function (sx, sy) {
-        var p = atY(sx, sy, y), fu = p[0] / 0.5 - Math.floor(p[0] / 0.5), fz = (p[1] - z0) / 0.5;
-        if (fu < 0.08 || fz - Math.floor(fz) < 0.1) return seam;
-        return tone(tiles, 0.3 + (p[1] - z0) / PORCH * 0.6, sx, sy);
-      });
-      var rail = ink(CITY.rail), rimc = ink(CITY.railTop);
-      for (var x = WIN.x0 - 1; x < WIN.x1 + 1; x += 0.15) {
-        var a = pr(x, top, z1), b = pr(x, y, z1);
-        rect(s, a[0], a[1], 1, b[1] - a[1], rail);
+    //  Feathery pixel-art sakura/foliage bough at top-left of window (sample.png style!)
+    function tree(s) {
+      var ox = Math.round(L.glass.x0) - 2, oy = Math.round(L.glass.y0) - 2;
+      var w = Math.round((L.glass.x1 - L.glass.x0) * 0.25), h = Math.round((cam.cy - L.glass.y0) * 0.72);
+      var x0 = w, y0 = -4, x1 = -4, y1 = h;
+      var len = Math.sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+      var nx = -(y1 - y0) / len, ny = (x1 - x0) / len;
+      if (nx + ny < 0) { nx = -nx; ny = -ny; }
+      var leaf = CITY.leaf.map(function (c) { return ink(c); });
+      var bloom = CITY.bloom.map(function (c) { return ink(c); });
+      var outC = ink(CITY.ink);
+
+      // Dark woody bough & twig forks
+      line(s, ox - 2, oy + h * 0.86, ox + w * 0.58, oy + h * 0.24, outC, 3);
+      line(s, ox + w * 0.22, oy + h * 0.56, ox + w * 0.56, oy + h * 0.48, outC, 2);
+
+      // Two-pass organic pixel foliage: build mask first, then crisp 1px dark outline + sunlit coral tips!
+      var mask = new Uint8Array((w + 6) * (h + 6));
+      var sunv = new Float32Array((w + 6) * (h + 6));
+      var mw = w + 6, mh = h + 6;
+      for (var y = 0; y < mh; y++) {
+        for (var x = 0; x < mw; x++) {
+          var side = (x - x0) * nx + (y - y0) * ny;
+          var u = clamp(((x - x0) * (x1 - x0) + (y - y0) * (y1 - y0)) / (len * len), 0, 1);
+          var thick = 8.5 + 6.5 * Math.sin(u * 3.14) - u * 2.5;
+          var cl = rnd(Math.floor(x / 3) * 17.3 + Math.floor(y / 3) * 91.7 + 401);
+          var fl = rnd(x * 7.1 + y * 33.9 + 977);
+          var v = 1 - Math.abs(side) / thick + (cl - 0.5) * 0.88 + (fl - 0.5) * 0.38;
+          if (v >= 0.30) {
+            mask[y * mw + x] = 1;
+            sunv[y * mw + x] = side / thick + (fl - 0.5) * 0.55;
+          }
+        }
       }
-      var t0 = pr(WIN.x0 - 1, top - 0.05, z1), t1 = pr(WIN.x1 + 1, top + 0.03, z1);
-      rect(s, t0[0], t0[1], t1[0] - t0[0], Math.max(2, t1[1] - t0[1]), rail);
+      // Subtle outline on bottom/left edges of foliage silhouette, crisp sunlit coral on top/right!
+      for (y = 1; y < mh - 1; y++) {
+        for (x = 1; x < mw - 1; x++) {
+          var idx = y * mw + x;
+          if (mask[idx]) {
+            var sv = sunv[idx];
+            var col = sv > 0.30
+              ? bloom[sv > 0.72 ? 2 : sv > 0.48 ? 1 : 0]
+              : leaf[clamp(Math.floor((sv + 0.8) * 1.4 + bayer(x, y) * 0.5), 0, 2)];
+            dot(s, ox + x, oy + y, col);
+          } else if (mask[idx - 1] || mask[idx - mw]) {
+            dot(s, ox + x, oy + y, outC);
+          }
+        }
+      }
+    }
+
+    //  Chunky 3D balcony just outside the glass: receding tiled deck, sturdy
+    //  outlined railing bars, beveled top handrail, and exterior utility boxes.
+    function porch(s) {
+      var z0 = ROOM.back + ROOM.thick, z1 = z0 + PORCH;
+      var y = ROOM.floor, top = y - 0.94;
+      var tiles = CITY.porch.map(function (c) { return ink(c); });
+      var inkc = ink(CITY.ink);
+
+      // Tiled balcony floor
+      poly(s, [pr(WIN.x0 - 1.2, y, z1), pr(WIN.x1 + 1.2, y, z1), pr(WIN.x1 + 1.2, y, z0), pr(WIN.x0 - 1.2, y, z0)], function (sx, sy) {
+        var p = atY(sx, sy, y), fu = p[0] / 0.48 - Math.floor(p[0] / 0.48), fz = (p[1] - z0) / 0.48;
+        if (fu < 0.09 || fz - Math.floor(fz) < 0.11) return inkc;
+        return cel(tiles, 0.25 + (p[1] - z0) / PORCH * 0.65, sx, sy, 0.2);
+      });
+
+      // Vertical balusters (chunky 2px bars with dark shadow + midtone edge)
+      var rail = ink(CITY.rail), mid = ink(CITY.railMid), rimc = ink(CITY.railTop);
+      for (var x = WIN.x0 - 1.0; x < WIN.x1 + 1.0; x += 0.18) {
+        var a = pr(x, top, z1), b = pr(x, y, z1);
+        rect(s, a[0], a[1], 2, b[1] - a[1], rail);
+        rect(s, a[0], a[1], 1, b[1] - a[1], mid);
+      }
+      // Heavy structural posts
+      for (x = WIN.x0 - 0.1; x < WIN.x1 + 1.0; x += 1.45) {
+        var pa = pr(x, top - 0.04, z1), pb = pr(x, y, z1);
+        rect(s, pa[0] - 1, pa[1], 4, pb[1] - pa[1], rail);
+        rect(s, pa[0], pa[1], 2, pb[1] - pa[1], mid);
+        rect(s, pa[0], pa[1], 2, 1, rimc);
+      }
+      // Lower rail
+      var b0 = pr(WIN.x0 - 1.2, y - 0.10, z1), b1 = pr(WIN.x1 + 1.2, y - 0.10, z1);
+      rect(s, b0[0], b0[1], b1[0] - b0[0], 3, rail);
+      rect(s, b0[0], b0[1], b1[0] - b0[0], 1, mid);
+
+      // Chunky 3D top handrail (dark outline + warm sunset top edge + midtone front)
+      var t0 = pr(WIN.x0 - 1.2, top - 0.05, z1), t1 = pr(WIN.x1 + 1.2, top + 0.04, z1);
+      var th = Math.max(4, Math.round(t1[1] - t0[1]));
+      rect(s, t0[0], t0[1] - 1, t1[0] - t0[0], th + 2, inkc);
       rect(s, t0[0], t0[1], t1[0] - t0[0], 1, rimc);
-      var b0 = pr(WIN.x0 - 1, y - 0.12, z1);
-      rect(s, b0[0], b0[1], t1[0] - t0[0], 1, rail);
-      for (x = WIN.x0 - 0.2; x < WIN.x1 + 1; x += 1.5) {                // posts
-        var pa = pr(x, top - 0.05, z1), pb = pr(x, y, z1);
-        rect(s, pa[0], pa[1], 2, pb[1] - pa[1], rail);
-        dot(s, pa[0], pa[1], rimc);
+      rect(s, t0[0], t0[1] + 1, t1[0] - t0[0], th - 2, mid);
+      rect(s, t0[0], t0[1] + th - 1, t1[0] - t0[0], 1, rail);
+
+      // Exterior utility boxes & vertical conduit pipes tucked neatly at far-right exterior wall
+      if (L.wide) {
+        var ex = WIN.x1 + 0.16, ez = z0 + 0.26;
+        var pTop = pr(ex - 0.08, WIN.y0, ez), pBot = pr(ex - 0.08, y, ez);
+        line(s, pTop[0], pTop[1], pBot[0], pBot[1], inkc, 3);
+        line(s, pTop[0], pTop[1], pBot[0], pBot[1], ink("#397882"), 1);
+        obox(s, {
+          cx: ex - 0.08, cy: -0.92, cz: ez, hx: 0.09, hy: 0.16, hz: 0.11, yaw: -0.10,
+          faces: { front: ink("#285264"), left: ink("#58a8a8"), top: ink("#7cd2c6"), bottom: ink("#122a38") },
+          outline: inkc, crease: inkc
+        });
+        obox(s, {
+          cx: ex - 0.06, cy: -0.34, cz: ez + 0.04, hx: 0.12, hy: 0.13, hz: 0.12, yaw: -0.10,
+          faces: {
+            front: function (u, v, sx, sy) {
+              return (v > 0.2 && v < 0.8 && (sy & 1)) ? ink("#0d2230") : ink("#346e7a");
+            },
+            left: ink("#6cc2ba"), top: ink("#9ae6d8"), bottom: ink("#14303d")
+          },
+          outline: inkc, crease: inkc
+        });
       }
     }
 
     // =======================================================================
-    //  6. Room
+    //  6. Room & 3D Furniture
     // =======================================================================
     function bakeRoom() {
       seed = 900;
       bulbs = [];
       roomArt = sheet(W, H);
       var s = roomArt;
+
       shell(s);
       windowWall(s);
       fairyLights();
-      if (L.wide) { shelf(s); painting(s); }
-      hangingPlant(s, L.wide ? -0.05 : -0.42, 3.3, -0.78, 3);
-      if (L.wide) hangingPlant(s, -0.75, 3.1, -0.98, 2);
+
+      if (L.wide) {
+        leftWallFrame(s);
+        shelf(s);
+        painting(s);
+      }
+      hangingPlant(s, L.wide ? -0.18 : -0.45, 3.05, -0.92, 3);
+      if (L.wide) hangingPlant(s, 0.42, 3.18, -0.98, 2);
+
       if (L.wide) easel(s);
+
+      // Under-desk 3D furniture & floor props (behind/under the freestanding desk)
+      if (L.wide) underDeskProps(s);
+
+      // Freestanding 3D desk with thick beveled tabletop, legs, and cross-brace
       desk(s);
-      if (L.wide) { plant(s); }
+
+      // 3D Desk props (painter's order: back to front)
+      if (L.wide) plant(s);
       lamp(s);
-      if (L.wide) { bookPile(s); notebook(s); paints(s); brushJar(s); }
+      if (L.wide) { bookPile(s); paints(s); notebook(s); brushJar(s); }
       laptop(s);
       mug(s);
-      light(s);
+
+      // Targeted cel-stepped directional light cone (clean, never muddy!)
+      directionalLight(s);
       if (!dark) bulbOn(s);
       flush(s);
     }
 
-    // ---- the walls, ceiling and floor: five planes meeting at the back wall
+    // ---- Room Shell: clean cel-shaded walls, ceiling beams, recessed floor planks
     function shell(s) {
-      var B = ROOM.back, n = 0.15, l = ROOM.left, rt = ROOM.right, c = ROOM.ceil, f = ROOM.floor;
+      var B = ROOM.back, n = 0.16, l = ROOM.left, rt = ROOM.right, c = ROOM.ceil, f = ROOM.floor;
       var bl = pr(l, f, B), br = pr(rt, f, B), tl = pr(l, c, B), tr = pr(rt, c, B);
-      //  the back wall is darker toward its corners
+
+      // Back wall: crisp flat cel-shaded teal with subtle corner darkening
       poly(s, [tl, tr, br, bl], function (sx, sy) {
         var p = atZ(sx, sy, B);
-        if (p[1] > f - 0.1) return K.wall[0];                    // skirting
+        if (p[1] > f - 0.10) return K.wall[0];
         var edge = Math.min(p[0] - l, rt - p[0], p[1] - c, f - p[1]);
-        return tone(K.wall, 0.15 + clamp(edge / 0.8, 0, 1) * 0.8, sx, sy);
+        return cel(K.wall, 0.2 + clamp(edge / 0.65, 0, 1) * 0.75, sx, sy, 0.18);
       });
-      //  the side walls, the ceiling and the floor all brighten toward the window
-      function depth(ramp) {
-        return function (z, sx, sy, near) { return tone(ramp, clamp((z - 1.2) / (B - 1.2), 0, 1) * 0.85 + (near ? 0 : 0.1), sx, sy); };
+
+      function depthCel(ramp) {
+        return function (z, sx, sy) {
+          return cel(ramp, clamp((z - 1.0) / (B - 1.0), 0, 1) * 0.85, sx, sy, 0.18);
+        };
       }
-      var sideTone = depth(K.side), ceilTone = depth(K.ceil), floorTone = depth(K.floor);
+      var sideC = depthCel(K.side), ceilC = depthCel(K.ceil), floorC = depthCel(K.floor);
+
+      // Left & right walls
       poly(s, [pr(l, c, n), tl, bl, pr(l, f, n)], function (sx, sy) {
         var p = atX(sx, sy, l);
-        return p[0] > f - 0.1 ? K.wall[0] : sideTone(p[1], sx, sy);
+        return p[0] > f - 0.10 ? K.wall[0] : sideC(p[1], sx, sy);
       });
       poly(s, [tr, pr(rt, c, n), pr(rt, f, n), br], function (sx, sy) {
         var p = atX(sx, sy, rt);
-        return p[0] > f - 0.1 ? K.wall[0] : sideTone(p[1], sx, sy);
+        return p[0] > f - 0.10 ? K.wall[0] : sideC(p[1], sx, sy);
       });
-      poly(s, [pr(l, c, n), pr(rt, c, n), tr, tl], function (sx, sy) { return ceilTone(atY(sx, sy, c)[1], sx, sy); });
-      poly(s, [bl, br, pr(rt, f, n), pr(l, f, n)], function (sx, sy) { return floorTone(atY(sx, sy, f)[1], sx, sy, true); });
-      //  seams: panels on the walls, boards on the floor and ceiling, all
-      //  running to the vanishing point
-      var z, x;
-      for (z = 0.9; z < B; z += 0.6) {
-        var a = pr(l, c, z), b = pr(l, f - 0.1, z);
-        line(s, a[0], a[1], b[0], b[1], K.side[0]);
-        a = pr(rt, c, z); b = pr(rt, f - 0.1, z);
-        line(s, a[0], a[1], b[0], b[1], K.side[0]);
-      }
-      for (x = l + 0.3; x < rt; x += 0.3) {
-        var fa = pr(x, f, B), fb = pr(x, f, 0.3);
+      // Ceiling & floor
+      poly(s, [pr(l, c, n), pr(rt, c, n), tr, tl], function (sx, sy) { return ceilC(atY(sx, sy, c)[1], sx, sy); });
+      poly(s, [bl, br, pr(rt, f, n), pr(l, f, n)], function (sx, sy) { return floorC(atY(sx, sy, f)[1], sx, sy); });
+
+      // Crisp perspective seams: floor planks, ceiling beams, wall corner ink lines
+      var x, z;
+      for (x = l + 0.34; x < rt; x += 0.34) {
+        var fa = pr(x, f, B), fb = pr(x, f, 0.35);
         line(s, fa[0], fa[1], fb[0], fb[1], K.seam);
       }
-      for (x = l + 0.6; x < rt; x += 0.6) {
-        var ca = pr(x, c, B), cb = pr(x, c, 0.3);
-        line(s, ca[0], ca[1], cb[0], cb[1], K.ceil[0]);
+      for (x = l + 0.65; x < rt; x += 0.65) {
+        var ca = pr(x, c, B), cb = pr(x, c, 0.35);
+        line(s, ca[0], ca[1], cb[0], cb[1], K.ink);
       }
-      //  the corners, a shade darker
+      for (z = 1.2; z < B; z += 0.85) {
+        var la = pr(l, c, z), lb = pr(l, f - 0.1, z);
+        line(s, la[0], la[1], lb[0], lb[1], K.seam);
+        var ra = pr(rt, c, z), rb = pr(rt, f - 0.1, z);
+        line(s, ra[0], ra[1], rb[0], rb[1], K.seam);
+      }
+      // Crisp dark room corners
       [[l, c], [rt, c], [l, f], [rt, f]].forEach(function (e) {
         var a = pr(e[0], e[1], B), b = pr(e[0], e[1], n);
-        line(s, a[0], a[1], b[0], b[1], K.ceil[0]);
+        line(s, a[0], a[1], b[0], b[1], K.ink);
       });
+      line(s, tl[0], tl[1], tr[0], tr[1], K.ink);
+      line(s, bl[0], bl[1], br[0], br[1], K.ink);
+      line(s, tl[0], tl[1], bl[0], bl[1], K.ink);
+      line(s, tr[0], tr[1], br[0], br[1], K.ink);
     }
 
-    // ---- the window: an opening as deep as the wall, its reveal catching the
-    //      light, the glass at the outer face, posts and a transom through it
+    // ---- Floor-to-ceiling picture window with chunky 3D outlined mullions
     function windowWall(s) {
-      var B = ROOM.back, O = B + ROOM.thick, w = WIN;
+      var B = ROOM.back, O = B + ROOM.thick, w = WIN, fr = K.frame;
       var i0 = pr(w.x0, w.y0, B), i1 = pr(w.x1, w.y0, B), i2 = pr(w.x1, w.y1, B), i3 = pr(w.x0, w.y1, B);
       var o0 = pr(w.x0, w.y0, O), o1 = pr(w.x1, w.y0, O), o2 = pr(w.x1, w.y1, O), o3 = pr(w.x0, w.y1, O);
-      var fr = K.frame;
-      poly(s, [i0, i1, o1, o0], fr[0]);                           // head: in its own shadow
-      poly(s, [i0, o0, o3, i3], function (sx, sy) {               // left jamb, facing the light
-        var p = atX(sx, sy, w.x0);
-        return tone(fr, 0.5 + (p[1] - B) / ROOM.thick * 0.4, sx, sy);
-      });
-      poly(s, [o1, i1, i2, o2], fr[1]);                           // right jamb
-      poly(s, [i3, i2, o2, o3], function (sx, sy) {               // sill, the sunset lying on it
-        var p = atY(sx, sy, w.y1);
-        return p[1] > O - 0.07 ? K.sill : tone(fr, 0.55, sx, sy);
-      });
-      //  the frame's edge on the room side, and its rim where the screen catches it
-      line(s, i0[0], i0[1], i1[0], i1[1], fr[3]);
-      line(s, i0[0], i0[1], i3[0], i3[1], fr[3]);
-      line(s, i1[0], i1[1], i2[0], i2[1], fr[0]);
-      line(s, i3[0], i3[1], i2[0], i2[1], K.sill);
 
+      // Deep architectural reveal (4 faces around the window opening)
+      poly(s, [i0, i1, o1, o0], fr[0]);                              // shadow header
+      poly(s, [i0, o0, o3, i3], fr[2]);                              // left jamb catching light
+      poly(s, [o1, i1, i2, o2], fr[1]);                              // right jamb
+      poly(s, [i3, i2, o2, o3], function (sx, sy) {                  // floor threshold/sill
+        var p = atY(sx, sy, w.y1);
+        return p[1] > O - 0.08 ? K.sill : fr[1];
+      });
+
+      // Cut transparent glass opening
       poly(s, [o0, o1, o2, o3], GLASS);
-      //  two long glints across each pane, faint
-      var glint = ink(P.glint, dark ? 18 : 34);
+
+      // Crisp subtle diagonal glass glint streaks (clean pixel art, like sample.png)
+      var glint = ink(P.glint, dark ? 16 : 28);
       for (var k = 0; k < 3; k++) {
-        var gx = o0[0] + (o1[0] - o0[0]) * (0.2 + k * 0.33);
-        for (var j = 0; j < (o3[1] - o0[1]) * 0.45; j++) {
-          var gy = o0[1] + (o3[1] - o0[1]) * 0.3 + j;
-          rect(s, gx - (j >> 1), gy, 6, 1, glint);
-          rect(s, gx - (j >> 1) + 9, gy, 2, 1, glint);
+        var gx = o0[0] + (o1[0] - o0[0]) * (0.18 + k * 0.34);
+        for (var j = 0; j < (o3[1] - o0[1]) * 0.36; j++) {
+          var gy = o0[1] + (o3[1] - o0[1]) * 0.20 + j;
+          rect(s, gx - (j >> 1), gy, 5, 1, glint);
+          rect(s, gx - (j >> 1) + 7, gy, 2, 1, glint);
         }
       }
 
-      //  the transom, then the posts in front of it, each a box in the reveal
-      var ty = L.transom, zf = B + 0.03;
-      block(s, w.x0, ty, zf, w.x1, ty + 0.07, O, { front: fr[2], under: fr[0] });
-      var t0 = pr(w.x0, ty + 0.07, zf), t1 = pr(w.x1, ty + 0.07, zf);
-      poly(s, [[t0[0], t0[1] - 1], [t1[0], t1[1] - 1], [t1[0], t1[1]], [t0[0], t0[1]]], function (sx, sy) { return rimAt(sx, sy) || fr[3]; });
+      // Crisp 1px dark outlines & bright inner rim on outer reveal edges
+      outlinePoly(s, [i0, i1, i2, i3], K.ink);
+      outlinePoly(s, [o0, o1, o2, o3], K.ink);
+      line(s, i0[0], i0[1], o0[0], o0[1], K.ink);
+      line(s, i1[0], i1[1], o1[0], o1[1], K.ink);
+      line(s, i2[0], i2[1], o2[0], o2[1], K.ink);
+      line(s, i3[0], i3[1], o3[0], o3[1], K.ink);
+      // Bright mint rim on inner left jamb edge
+      line(s, i0[0] + 1, i0[1] + 1, i3[0] + 1, i3[1] - 1, fr[3]);
+      // Sliding-door aluminum floor track where the glass meets the floor
+      line(s, o3[0], o3[1] - 1, o2[0], o2[1] - 1, fr[2]);
+
+      // Chunky 3D vertical steel mullions (no mid-sky transom blocking the moon or CAFE sign!)
+      var zf = B + 0.04;
       L.posts.forEach(function (x) {
-        block(s, x - 0.05, w.y0, zf, x + 0.05, w.y1, O, {
-          front: function (sx, sy) {
-            var p = atZ(sx, sy, zf), u = (p[0] - (x - 0.05)) / 0.1;
-            return u < 0.2 ? fr[3] : tone(fr, 0.55, sx, sy);
-          },
-          side: function (sx, sy) { return rimAt(sx, sy) || fr[1]; }
-        });
+        abox(s, x - 0.052, w.y0, zf, x + 0.052, w.y1, O, {
+          front: function (u) { return u < 0.22 ? fr[3] : fr[1]; },
+          left: function (u, v, sx, sy) { return rimAt(sx, sy) || fr[3]; },
+          right: function (u, v, sx, sy) { return rimAt(sx, sy) || fr[2]; }
+        }, K.ink, K.ink);
       });
     }
 
-    //  A string of bulbs slung under the head of the window. The wire and the
-    //  bulbs are painted per frame, so only their places are worked out here.
+    //  Framed poster on the left wall (like sample.png top-left)
+    function leftWallFrame(s) {
+      var x = ROOM.left + 0.01, z0 = 2.65, z1 = 3.55, y0 = -1.24, y1 = -0.56;
+      // Drop shadow on wall
+      poly(s, [pr(x, y0 + 0.04, z0 + 0.04), pr(x, y0 + 0.04, z1 + 0.04), pr(x, y1 + 0.04, z1 + 0.04), pr(x, y1 + 0.04, z0 + 0.04)], K.shadow);
+      // 3D wooden frame protruding slightly from the left wall
+      abox(s, x, y0, z0, x + 0.04, y1, z1, {
+        front: K.wood[1],
+        right: function (u, v) {
+          if (u < 0.09 || u > 0.91 || v < 0.10 || v > 0.90) return K.wood[2];
+          // Minimalist geometric night art inside the frame
+          if (v > 0.65) return K.wall[0];
+          if ((u - 0.5) * (u - 0.5) + (v - 0.36) * (v - 0.36) < 0.03) return K.sill;
+          return K.wall[1];
+        },
+        bottom: K.wood[0], top: K.wood[2]
+      }, K.ink, K.ink);
+    }
+
+    //  Fairy lights slung in 3D catenary arcs under the window header
     function fairyLights() {
-      var z = ROOM.back - 0.06, x0 = WIN.x0 + 0.3, x1 = WIN.x1 - 0.3, spans = L.wide ? 4 : 3, step = 0.035;
+      var z = ROOM.back - 0.06, x0 = WIN.x0 + 0.25, x1 = WIN.x1 - 0.25, spans = L.wide ? 4 : 3, step = 0.035;
       for (var sp = 0; sp < spans; sp++) {
         var a = x0 + (x1 - x0) * sp / spans, b = x0 + (x1 - x0) * (sp + 1) / spans, n = 0;
         for (var x = a; x < b; x += step, n++) {
-          var u = (x - a) / (b - a), p = pr(x, WIN.y0 + 0.05 + 0.22 * 4 * u * (1 - u), z);
+          var u = (x - a) / (b - a), p = pr(x, WIN.y0 + 0.05 + 0.20 * 4 * u * (1 - u), z);
           bulbs.push({ x: Math.round(p[0]), y: Math.round(p[1]), lamp: n % 5 === 2, p: r() * 6.28, k: bulbs.length });
         }
       }
     }
 
-    //  A shelf on the right-hand wall, with the books standing spine-out
+    //  Chunky 3D bookshelf on the right wall with outlined books & cactus
     function shelf(s) {
-      var x1 = ROOM.right, x0 = x1 - 0.24, y = -0.86, z0 = 3.15, z1 = 4.15, wood = K.wood;
-      var z = z1 - 0.06, n = 0;
-      while (z > z0 + 0.12) {                                     // far to near
-        var bw = between(0.035, 0.06), bh = between(0.2, 0.3), c = K.books[n % K.books.length];
-        block(s, x0 + 0.03, y - bh, z - bw, x1 - 0.02, y, z, {
+      var x1 = ROOM.right, x0 = x1 - 0.26, y = -0.82, z0 = 2.95, z1 = 3.85, wood = K.wood;
+      // Shelf cast shadow on right wall
+      poly(s, [pr(x1 - 0.005, y + 0.04, z0), pr(x1 - 0.005, y + 0.04, z1), pr(x1 - 0.005, y + 0.14, z1), pr(x1 - 0.005, y + 0.14, z0)], K.shadow);
+      // Books standing spine-out (far to near)
+      var z = z1 - 0.05, n = 0;
+      while (z > z0 + 0.16) {
+        var bw = between(0.04, 0.065), bh = between(0.20, 0.30), bd = between(0.18, 0.23);
+        var c = K.books[n % K.books.length];
+        abox(s, x1 - bd, y - bh, z - bw, x1 - 0.02, y, z, {
           front: c,
-          side: (function (cc, top) {
-            return function (sx, sy) {
-              var p = atX(sx, sy, x0 + 0.03);
-              return p[0] - top < 0.025 ? (rimAt(sx, sy) || K.page[1]) : Math.abs(p[0] - (top + bh * 0.3)) < 0.012 ? K.page[0] : cc;
-            };
-          })(c, y - bh)
-        });
-        z -= bw + (r() > 0.85 ? 0.03 : 0.002); n++;
+          left: function (u, v, sx, sy) {
+            return v < 0.09 ? K.page[1] : Math.abs(v - 0.30) < 0.06 ? K.page[0] : c;
+          },
+          top: K.page[1]
+        }, K.ink, K.ink);
+        z -= bw + (r() > 0.82 ? 0.03 : 0.004); n++;
       }
-      block(s, x0, y, z0, x1, y + 0.035, z1, { front: wood[2], side: function (sx, sy) { return rimAt(sx, sy) || wood[2]; }, under: wood[0] });
-      // a little cactus at the near end
-      var cz = z0 + 0.08, pot = pr(x0 + 0.1, y, cz), k = px(cz);
-      rect(s, pot[0] - 0.04 * k, pot[1] - 0.06 * k, 0.08 * k, 0.06 * k, K.pot[1]);
-      rect(s, pot[0] - 0.012 * k, pot[1] - 0.16 * k, 0.03 * k, 0.1 * k, K.leaf[1]);
-      rect(s, pot[0] - 0.012 * k, pot[1] - 0.16 * k, 1, 0.1 * k, K.leaf[2]);
+      // Thick 3D shelf plank
+      abox(s, x0, y, z0, x1, y + 0.045, z1, {
+        front: wood[2],
+        left: function (u, v, sx, sy) { return rimAt(sx, sy) || wood[2]; },
+        bottom: wood[0], top: wood[2]
+      }, K.ink, K.ink);
+      // Outlined little cactus at the near end
+      var cz = z0 + 0.09;
+      cylinder(s, x0 + 0.12, cz, 0.042, y - 0.075, y, K.pot, K.leaf[0], K.ink, -1);
+      cylinder(s, x0 + 0.12, cz, 0.022, y - 0.175, y - 0.065, K.leaf, K.leaf[2], K.ink, -1);
     }
 
-    //  A small painted landscape on the right-hand wall, hung in perspective:
-    //  each pixel looks up its own spot on the canvas
+    //  3D framed landscape painting on the right wall with frame thickness & drop shadow
     function painting(s) {
-      var x = ROOM.right, z0 = 3.3, z1 = 3.95, y0 = -0.52, y1 = -0.12;
-      var sky = (dark ? ["#2d2a59", "#623e71", "#a85477", "#e3776a"] : ["#4a7ab0", "#8ab4c8", "#f0b090", "#f8d098"]).map(function (c) { return ink(c); });
-      var hill = ink(dark ? "#3a3560" : "#5d6f96"), near = ink(dark ? "#183a40" : "#2f6a58"), lake = ink(dark ? "#c86a7a" : "#9cc4dc");
-      poly(s, [pr(x, y0, z0), pr(x, y0, z1), pr(x, y1, z1), pr(x, y1, z0)], function (sx, sy) {
-        var p = atX(sx, sy, x), u = (p[1] - z0) / (z1 - z0), v = (p[0] - y0) / (y1 - y0);
-        if (u < 0.07 || u > 0.93 || v < 0.09 || v > 0.91) return u < 0.07 ? (rimAt(sx, sy) || K.wood[2]) : K.wood[1];
-        var su = (u - 0.07) / 0.86, sv = (v - 0.09) / 0.82;
-        if (sv > 0.78 && sv < 0.86 && su > 0.2 && su < 0.75) return lake;
-        if (sv > 0.62 + 0.08 * Math.sin(su * 9)) return near;
-        if (sv > 0.4 + 0.22 * Math.abs(((su * 3 + 0.2) % 1) - 0.5)) return hill;
-        return tone(sky, sv * 1.5, sx, sy);
-      });
+      var x = ROOM.right, z0 = 3.05, z1 = 3.72, y0 = -0.46, y1 = -0.04;
+      var sky = (dark ? ["#24224b", "#5c396b", "#a6506e", "#e47b6a"] : ["#3e6ea4", "#7daac4", "#eca886", "#f8d094"]).map(function (c) { return ink(c); });
+      var hill = ink(dark ? "#322e58" : "#566892"), near = ink(dark ? "#13343d" : "#276252"), lake = ink(dark ? "#d4727c" : "#96c2dc");
+      // Drop shadow on wall
+      poly(s, [pr(x - 0.005, y0 + 0.04, z0 - 0.03), pr(x - 0.005, y0 + 0.04, z1 + 0.02), pr(x - 0.005, y1 + 0.05, z1 + 0.02), pr(x - 0.005, y1 + 0.05, z0 - 0.03)], K.shadow);
+      abox(s, x - 0.035, y0, z0, x, y1, z1, {
+        front: K.wood[2],
+        bottom: K.wood[0],
+        top: K.wood[2],
+        left: function (u, v, sx, sy) {
+          if (u < 0.08 || u > 0.92 || v < 0.10 || v > 0.90) return u < 0.08 ? (rimAt(sx, sy) || K.wood[2]) : K.wood[1];
+          var su = (u - 0.08) / 0.84, sv = (v - 0.10) / 0.80;
+          if (sv > 0.78 && sv < 0.88 && su > 0.18 && su < 0.78) return lake;
+          if (sv > 0.62 + 0.08 * Math.sin(su * 9)) return near;
+          if (sv > 0.40 + 0.20 * Math.abs(((su * 3 + 0.2) % 1) - 0.5)) return hill;
+          return cel(sky, sv * 1.4, sx, sy, 0.2);
+        }
+      }, K.ink, K.ink);
     }
 
-    //  A pot on three cords from the ceiling: seen from below, so its underside
-    //  shows; leaves heaped over the rim and vines trailing past it
+    //  Chunky outlined 3D hanging planters (straight out of sample.png!)
     function hangingPlant(s, x, z, y, vines) {
-      var k = px(z), rim = pr(x, y, z), foot = pr(x, y + 0.18, z), hook = pr(x, ROOM.ceil, z);
-      var rw = 0.16 * k, fw = 0.1 * k, cord = ink(P.cord);
+      var k = px(z), rim = pr(x, y, z), foot = pr(x, y + 0.21, z), hook = pr(x, ROOM.ceil, z);
+      var rw = 0.16 * k, fw = 0.115 * k, cord = K.ink;
       line(s, hook[0], hook[1], rim[0] - rw, rim[1], cord);
       line(s, hook[0], hook[1], rim[0] + rw, rim[1], cord);
       line(s, hook[0], hook[1], rim[0], rim[1] - 0.03 * k, cord);
-      for (var n = 0; n < 40; n++) {                                 // the heap
-        var u = r() * 2 - 1, lx = rim[0] + u * rw * 1.15, ly = rim[1] - r() * 0.12 * k * (1 - u * u);
-        rect(s, lx, ly, 2, 1, K.leaf[ly < rim[1] - 0.05 * k ? 2 : r() > 0.5 ? 1 : 0]);
+
+      // Outlined leafy crown billowing over the rim
+      var leaves = [];
+      for (var n = 0; n < 18; n++) {
+        var u = r() * 2 - 1;
+        leaves.push({
+          x: rim[0] + u * rw * 1.15,
+          y: rim[1] - (0.02 + r() * 0.13) * k * (1 - u * u * 0.65),
+          r: between(2.2, 4.2),
+          hi: r() > 0.45
+        });
       }
-      poly(s, [[rim[0] - rw, rim[1]], [rim[0] + rw, rim[1]], [foot[0] + fw, foot[1]], [foot[0] - fw, foot[1]]], function (sx, sy) {
-        var u = (sx + 0.5 - rim[0]) / rw;
-        return u > 0.45 ? (rimAt(sx, sy) || K.pot[2]) : tone(K.pot, 0.45 + u * 0.4, sx, sy);
+      leaves.forEach(function (lf) { oval(s, lf.x, lf.y, lf.r + 1, lf.r * 0.8 + 1, K.ink); });
+      leaves.forEach(function (lf) {
+        oval(s, lf.x, lf.y, lf.r, lf.r * 0.8, lf.hi ? K.leaf[2] : K.leaf[1]);
       });
-      var under = (pr(x, y + 0.18, z - 0.1)[1] - pr(x, y + 0.18, z + 0.1)[1]) / 2;
-      oval(s, foot[0], foot[1], fw, Math.max(1, Math.abs(under)), K.pot[0]);
-      rect(s, rim[0] - rw, rim[1], rw * 2, 1, K.pot[2]);
-      for (n = 0; n < vines; n++) {                                  // trailing vines
-        var vx = rim[0] + (n % 2 ? 1 : -1) * rw * between(0.6, 1), len = between(0.1, 0.24) * k;
+
+      // Faceted/cel-shaded tapered 3D pot with dark underside & crisp 1px ink outline
+      var under = Math.max(1.5, Math.abs(pr(x, y + 0.21, z - 0.11)[1] - pr(x, y + 0.21, z + 0.11)[1]) / 2);
+      var potPts = [[rim[0] - rw, rim[1]], [rim[0] + rw, rim[1]], [foot[0] + fw, foot[1]], [foot[0] - fw, foot[1]]];
+      poly(s, potPts, function (sx, sy) {
+        var u = (sx + 0.5 - rim[0]) / rw;
+        if (u > 0.55) return rimAt(sx, sy) || K.pot[2];
+        if (u > 0.05) return K.pot[2];
+        if (u > -0.45) return K.pot[1];
+        return K.pot[0];
+      });
+      oval(s, foot[0], foot[1], fw, under, K.pot[0]);
+      // Crisp 1px outlines around pot silhouette, rim lip, and bottom curve
+      line(s, rim[0] - rw, rim[1], foot[0] - fw, foot[1], K.ink);
+      line(s, rim[0] + rw, rim[1], foot[0] + fw, foot[1], K.ink);
+      line(s, rim[0] - rw, rim[1], rim[0] + rw, rim[1], K.ink);
+      line(s, rim[0] - rw + 1, rim[1] + 1, rim[0] + rw - 1, rim[1] + 1, K.pot[2]);
+      ovalRing(s, foot[0], foot[1], fw, under, K.ink, 1);
+
+      // Trailing outlined vines
+      for (n = 0; n < vines; n++) {
+        var vx = rim[0] + (n % 2 ? 1 : -1) * rw * between(0.55, 0.95), len = between(0.12, 0.24) * k;
         for (var j = 0; j < len; j++) {
-          var sx = vx + Math.round(Math.sin(j * 0.45 + n) * 1.2);
-          dot(s, sx, rim[1] + 1 + j, K.leaf[0]);
-          if (j % 3 === 1) rect(s, sx + (j % 2 ? 1 : -2), rim[1] + 1 + j, 2, 1, K.leaf[j % 6 === 1 ? 2 : 1]);
+          var sx = Math.round(vx + Math.sin(j * 0.45 + n) * 1.3);
+          var sy = Math.round(rim[1] + 2 + j);
+          dot(s, sx, sy, K.ink);
+          if (j % 3 === 1) {
+            var lx = sx + (j % 2 ? 1 : -2);
+            rect(s, lx - 1, sy - 1, 4, 3, K.ink);
+            rect(s, lx, sy, 2, 1, K.leaf[j % 6 === 1 ? 2 : 1]);
+          }
         }
       }
     }
 
-    // ---- the desk: one plane running away from us, its planks meeting at the
-    //      vanishing point, lit by the screen (or the lamp) and the sunset
-    function desk(s) {
-      var y = DESK.y, B = DESK.z, near = 0.15;
-      var glow = dark
-        ? { x: L.lap.x, z: L.lap.z - 0.12, r: 0.55 }
-        : { x: L.lamp.x - 0.3, z: L.lamp.z - 0.12, r: 0.75 };
-      poly(s, [pr(DESK.x0, y, B), pr(DESK.x1, y, B), pr(DESK.x1, y, near), pr(DESK.x0, y, near)], function (sx, sy) {
-        var p = atY(sx, sy, y), x = p[0], z = p[1];
-        var plank = Math.floor((x - DESK.x0) / 0.24), streak = hash(plank, Math.floor(z * 9), 3);
-        var v = 0.2 + (z - 0.6) / (B - 0.6) * 0.35 + (streak > 0.86 ? 0.12 : 0);
-        var dx = (x - glow.x) / glow.r, dz = (z - glow.z) / (glow.r * 0.7), d = Math.sqrt(dx * dx + dz * dz);
-        v += Math.floor(clamp(1 - d, 0, 1) * 4 + bayer(sx, sy)) / 4 * 0.5;
-        return tone(K.desk, v, sx, sy);
-      });
-      for (var x = DESK.x0 + 0.24; x < DESK.x1; x += 0.24) {
-        var a = pr(x, y, B), b = pr(x, y, near);
-        line(s, a[0], a[1], b[0], b[1], K.deskSeam);
+    //  Paint colours (shared between easel, paint tubes, and brush tips)
+    var PAINT = ["#e0566f", "#ffd27a", "#4f8fd8", "#6fe3a1", "#f08a3a"];
+    function paintInk(c) { return ink(dark ? toward(c, "#0c222c", 0.24) : c); }
+
+    //  Angled 3D studio easel in the left strip (rotated ~22 deg inward so its
+    //  thick canvas stretcher edge, angled wooden tray, and 3D A-frame pop!)
+    function easel(s) {
+      var z = 2.65, x = (W * 0.088 - cam.cx) * z / cam.f, F = ROOM.floor, wood = K.easel;
+      var yaw = 0.36; // angled ~20 deg toward the center of the room!
+      var cyw = Math.cos(yaw), syw = Math.sin(yaw);
+      function ep(lx, ly, lz) {
+        return [x + lx * cyw + lz * syw, ly, z - lx * syw + lz * cyw];
       }
-      //  the far edge, catching the sunset from the window
-      var e0 = pr(DESK.x0, y, B), e1 = pr(DESK.x1, y, B);
-      rect(s, e0[0], e0[1] - 1, e1[0] - e0[0], 1, K.deskEdge);
-      rect(s, e0[0], e0[1], e1[0] - e0[0], 1, K.desk[3]);
-    }
 
-    //  A soft shadow on the desk around a footprint, falling toward us: the
-    //  light behind everything is the window
-    function shadow(s, x0, z0, x1, z1) {
-      var y = DESK.y;
-      poly(s, [pr(x0 - 0.02, y, z1), pr(x1 + 0.02, y, z1), pr(x1 + 0.05, y, z0 - 0.07), pr(x0 - 0.01, y, z0 - 0.07)], function (sx, sy) {
-        return (sx + sy) & 1 ? K.shadow : 0;
+      var ledgeY = -0.02, cw = 0.25, ch = 0.56;
+      var apex = pr3(ep(0, -0.84, 0.05)), backFoot = pr3(ep(0, F, 0.58));
+      var fl = pr3(ep(-0.30, F, -0.10)), fr = pr3(ep(0.30, F, -0.10));
+      var mastBot = pr3(ep(0, F - 0.32, 0.02)), mastTop = pr3(ep(0, -0.88, 0.04));
+
+      // Back leg + center mast (outlined wood struts!)
+      line(s, backFoot[0], backFoot[1], apex[0], apex[1], K.ink, 4);
+      line(s, backFoot[0], backFoot[1], apex[0], apex[1], wood[0], 2);
+      line(s, mastBot[0], mastBot[1], mastTop[0], mastTop[1], K.ink, 4);
+      line(s, mastBot[0], mastBot[1], mastTop[0], mastTop[1], wood[1], 2);
+      line(s, mastBot[0] + 1, mastBot[1], mastTop[0] + 1, mastTop[1], K.sill, 1);
+
+      // Front A-frame legs with crisp dark outlines & lit edges
+      [fl, fr].forEach(function (fpt, idx) {
+        line(s, fpt[0], fpt[1], apex[0], apex[1], K.ink, 4);
+        line(s, fpt[0], fpt[1], apex[0], apex[1], wood[1], 2);
+        line(s, fpt[0] + (idx ? 1 : 0), fpt[1], apex[0] + (idx ? 1 : 0), apex[1], idx ? K.sill : wood[2], 1);
+      });
+
+      // Angled 3D canvas with visible thick side stretcher & Michele's half-painted cityscape!
+      var sky = ["#24224b", "#4b3263", "#86456d", "#c45f6c", "#dc736a", "#f4a27c"].map(paintInk);
+      var sun = paintInk("#ffe0a4"), blockInk = paintInk("#152240"), lit = paintInk("#ffe6a6");
+      var linen = [paintInk("#bcb6a0"), paintInk("#e6e0ca")], pencil = paintInk("#767064"), edge = paintInk("#a69e88");
+
+      obox(s, {
+        cx: x - 0.02, cy: ledgeY - ch / 2, cz: z - 0.04,
+        hx: cw, hy: ch / 2, hz: 0.022, yaw: yaw, pitch: 0.08,
+        faces: {
+          front: function (u, v, sx, sy) {
+            if (u < 0.035 || u > 0.965 || v < 0.035 || v > 0.965) return edge;
+            var col = Math.floor(u * 9), roofs = 0.56 + 0.2 * hash(col, 5, 1);
+            var reach = 0.65 + 0.07 * Math.sin(v * 9) + (hash(Math.floor(v * 30), 1, 2) - 0.5) * 0.07;
+            if (u > reach) {
+              var gu = u * 9 - col;
+              if (Math.abs(v - roofs) < 0.018 || (v > roofs && (gu < 0.07 || gu > 0.93))) return pencil;
+              return cel(linen, 0.55 + (u - reach) * 0.8, sx, sy, 0.25);
+            }
+            if (v > roofs) return hash(Math.floor(u * 40), Math.floor(v * 30), 3) > 0.84 ? lit : blockInk;
+            var du = (u - 0.34) * 1.3, dv = v - 0.45;
+            if (du * du + dv * dv < 0.007) return sun;
+            return cel(sky, v / roofs * 1.05, sx, sy, 0.22);
+          },
+          right: function (u, v, sx, sy) { return (sy & 1) ? edge : linen[0]; },
+          left: edge,
+          top: linen[1]
+        },
+        outline: K.ink, crease: K.ink
+      });
+
+      // Angled 3D wooden tray ledge
+      obox(s, {
+        cx: x - 0.03, cy: ledgeY + 0.022, cz: z - 0.06,
+        hx: 0.34, hy: 0.022, hz: 0.055, yaw: yaw,
+        faces: { front: wood[1], top: wood[2], right: wood[2], bottom: wood[0] },
+        outline: K.ink, crease: K.ink
+      });
+      // Top clamp
+      obox(s, {
+        cx: x - 0.01, cy: ledgeY - ch - 0.01, cz: z - 0.02,
+        hx: 0.045, hy: 0.03, hz: 0.035, yaw: yaw,
+        faces: { front: wood[2], right: K.sill, top: K.sill },
+        outline: K.ink, crease: K.ink
       });
     }
 
-    //  A vertical cylinder standing on the desk, shaded round; its top shows
-    //  as an ellipse, since everything on the desk is below the eye
-    function cylinder(s, x, z, rad, y0, y1, ramp, lip) {
-      var t = pr(x, y0, z), b = pr(x, y1, z), rx = rad * px(z);
-      var ryT = Math.max(1, (pr(x, y0, z - rad)[1] - pr(x, y0, z + rad)[1]) / 2);
-      var ryB = Math.max(1, (pr(x, y1, z - rad)[1] - pr(x, y1, z + rad)[1]) / 2);
-      var body = function (sx, sy) {
-        var u = (sx + 0.5 - t[0]) / rx;
-        return u > 0.62 ? (rimAt(sx, sy) || ramp[2]) : tone(ramp, 0.5 + u * 0.45 - u * u * 0.3, sx, sy);
-      };
-      oval(s, b[0], b[1], rx, ryB, body);
-      poly(s, [[t[0] - rx, t[1]], [t[0] + rx, t[1]], [b[0] + rx, b[1]], [b[0] - rx, b[1]]], body);
-      oval(s, t[0], t[1], rx, ryT, lip || ramp[2]);
-      return { x: t[0], y: t[1], rx: rx, ry: ryT, by: b[1] };
+    //  Under-desk 3D floor props: chunky PC tower / studio speaker cabinet &
+    //  floor book stack on the right (inspired by sample.png bottom-right!)
+    function underDeskProps(s) {
+      var F = ROOM.floor;
+      // Chunky 3D PC tower / studio speaker sitting on the floor at right under/beside desk
+      var sx = DESK.x1 - 0.14, sz = DESK.z0 + 0.34;
+      obox(s, {
+        cx: sx, cy: F - 0.34, cz: sz,
+        hx: 0.17, hy: 0.34, hz: 0.22, yaw: -0.14,
+        faces: {
+          front: function (u, v, px0, py0) {
+            // Perforated speaker / PC mesh grille with subtle dither like sample.png
+            if (u > 0.14 && u < 0.86 && v > 0.16 && v < 0.86) {
+              if (u > 0.72 && v < 0.24) return ink("#5cf5e0"); // glowing power LED!
+              return ((px0 + py0) & 1) ? K.tower[0] : K.ink;
+            }
+            return K.tower[1];
+          },
+          left: function (u, v, px0, py0) { return u < 0.14 ? (rimAt(px0, py0) || K.tower[2]) : K.tower[2]; },
+          top: K.tower[2]
+        },
+        outline: K.ink, crease: K.ink
+      });
+
+      // Curled power cables looping across the floor near the PC tower (like sample.png!)
+      var cb0 = pr(sx - 0.24, F, sz + 0.04), cb1 = pr(sx - 0.54, F, sz - 0.12);
+      for (var ci = 0; ci < 24; ci++) {
+        var cu = ci / 23;
+        var cx = cb0[0] + (cb1[0] - cb0[0]) * cu + Math.sin(cu * 7.5) * 4;
+        var cy = cb0[1] + (cb1[1] - cb0[1]) * cu + Math.cos(cu * 5.2) * 2;
+        rect(s, cx, cy, 2, 1, K.ink);
+      }
+
+      // Floor book stack tucked just left of the speaker under the desk
+      var bx = sx - 0.29, bz = sz + 0.08, by = F;
+      [[0.18, 0.045, 0.16, 0.12, 3], [0.16, 0.04, 0.15, -0.08, 1], [0.17, 0.042, 0.15, 0.22, 0], [0.15, 0.038, 0.14, -0.04, 4]].forEach(function (bk) {
+        obox(s, {
+          cx: bx, cy: by - bk[1] / 2, cz: bz,
+          hx: bk[0] / 2, hy: bk[1] / 2, hz: bk[2] / 2, yaw: bk[3],
+          faces: {
+            front: K.books[bk[4]],
+            left: function (u, v, px0, py0) { return (py0 & 1) ? K.page[0] : K.page[1]; },
+            right: K.books[bk[4]],
+            top: K.books[bk[4]]
+          },
+          outline: K.ink, crease: K.ink
+        });
+        by -= bk[1];
+      });
     }
 
+    // ---- Freestanding 3D Desk: thick beveled tabletop + 4 legs + under-desk crossbar
+    function desk(s) {
+      var y = DESK.y, t = DESK.t, x0 = DESK.x0, x1 = DESK.x1, z0 = DESK.z0, z1 = DESK.z1;
+      var F = ROOM.floor;
+
+      // 0. Grounded dark cast shadow on the room floor underneath the desk
+      poly(s, [
+        pr(x0 + 0.04, F, z1 + 0.08), pr(x1 - 0.04, F, z1 + 0.08),
+        pr(x1 - 0.02, F, z0 - 0.05), pr(x0 + 0.02, F, z0 - 0.05)
+      ], K.shadow);
+
+      // 1. Back legs & lower crossbar (drawn first so tabletop overhangs them)
+      var legW = 0.065, insetX = 0.08, insetZ = 0.09;
+      // Back-left & back-right legs
+      [x0 + insetX, x1 - insetX - legW].forEach(function (lx, idx) {
+        abox(s, lx, y + t, z1 - insetZ - legW, lx + legW, F, z1 - insetZ, {
+          front: K.deskUnder,
+          left: idx ? K.deskFront : K.deskUnder,
+          right: idx ? K.deskUnder : K.deskFront
+        }, K.ink, K.ink);
+      });
+      // Structural steel back stretcher rail connecting the back legs
+      abox(s, x0 + insetX + legW, y + t + 0.08, z1 - insetZ - legW, x1 - insetX - legW, y + t + 0.14, z1 - insetZ - 0.02, {
+        front: K.deskUnder, top: K.deskFront, bottom: K.ink
+      }, K.ink, K.ink);
+
+      // 2. Front legs (sturdy 3D square steel legs with lit inner face & dark outline!)
+      [x0 + insetX, x1 - insetX - legW].forEach(function (lx, idx) {
+        abox(s, lx, y + t, z0 + insetZ, lx + legW, F, z0 + insetZ + legW, {
+          front: K.deskFront,
+          left: idx ? (function (u, v, sx, sy) { return rimAt(sx, sy) || K.desk[2]; }) : K.deskUnder,
+          right: idx ? K.deskUnder : K.desk[1]
+        }, K.ink, K.ink);
+      });
+
+      // 3. Thick 3D tabletop slab (top face, front vertical fascia, visible side returns, dark underside!)
+      var glow = dark
+        ? { x: L.lap.x, z: L.lap.z - 0.16, r: 0.56 }
+        : { x: L.lamp.x - 0.34, z: L.lamp.z - 0.16, r: 0.78 };
+
+      abox(s, x0, y, z0, x1, y + t, z1, {
+        top: function (u, v, sx, sy) {
+          var p = atY(sx, sy, y), wx = p[0], wz = p[1];
+          // Far sunset rim catching the dusk glow
+          if (wz > z1 - 0.022) return K.deskEdge;
+          // Near front bevel catches a crisp highlight line
+          if (wz < z0 + 0.016) return K.desk[3];
+          // Subtle wood plank seams running in perspective
+          var plankPos = (wx - x0) / 0.28;
+          if (plankPos - Math.floor(plankPos) < 0.03) return K.deskSeam;
+          // Clean cel-shaded light pool on desk top (no heavy muddy noise!)
+          var dx = (wx - glow.x) / glow.r, dz = (wz - glow.z) / (glow.r * 0.72);
+          var d = Math.sqrt(dx * dx + dz * dz);
+          var val = 0.22 + (wz - z0) / (z1 - z0) * 0.25 + clamp(1 - d, 0, 1) * 0.55;
+          return cel(K.desk, val, sx, sy, 0.22);
+        },
+        front: function (u, v, sx, sy) {
+          // Top edge of front lip slightly brighter, lower half deep shadow
+          if (v < 0.22) return K.desk[1];
+          if (v > 0.78) return K.deskUnder;
+          return K.deskFront;
+        },
+        left: K.deskFront,
+        right: K.desk[1],
+        bottom: K.deskUnder
+      }, K.ink, K.ink);
+    }
+
+    //  Crisp geometric cast shadow on the desk top (clamped strictly inside the tabletop!)
+    function deskShadow(s, x0, z0, x1, z1, ox, oz) {
+      var y = DESK.y;
+      var sx = ox === undefined ? (dark ? -0.03 : -0.05) : ox;
+      var sz = oz === undefined ? -0.06 : oz;
+      var loX = DESK.x0 + 0.02, hiX = DESK.x1 - 0.02;
+      var loZ = DESK.z0 + 0.02, hiZ = DESK.z1 - 0.02;
+      poly(s, [
+        pr(clamp(x0, loX, hiX), y, clamp(z1, loZ, hiZ)),
+        pr(clamp(x1, loX, hiX), y, clamp(z1, loZ, hiZ)),
+        pr(clamp(x1 + sx, loX, hiX), y, clamp(z0 + sz, loZ, hiZ)),
+        pr(clamp(x0 + sx, loX, hiX), y, clamp(z0 + sz, loZ, hiZ))
+      ], K.shadow);
+    }
+
+    //  Desk potted plant: outlined 3D pot + lush arched outlined 3D leaves
     function plant(s) {
       var p = L.plant, k = px(p.z), base = pr(p.x, DESK.y - 0.13, p.z);
-      shadow(s, p.x - 0.08, p.z - 0.08, p.x + 0.08, p.z + 0.08);
-      // leaves: thin arcs thrown out of the pot, back ones darker
-      for (var n = 0; n < 15; n++) {
-        var a = -1.57 + (n - 7) * 0.2 + (r() - 0.5) * 0.18;
-        var len = (0.3 + r() * 0.2 - Math.abs(n - 7) * 0.01) * k, droop = (0.1 + Math.abs(n - 7) * 0.025) * k;
-        var shade = K.leaf[(n * 2) % 3];
-        for (var j = 0; j <= 24; j++) {
-          var u = j / 24, lx = base[0] + Math.cos(a) * len * u, ly = base[1] + Math.sin(a) * len * u + droop * u * u;
-          var t = u < 0.2 ? 1 : u < 0.75 ? 3 : u < 0.92 ? 2 : 1;
-          rect(s, Math.round(lx - t / 2), Math.round(ly), t, 2, shade);
-          if (t === 3) dot(s, lx, ly, K.leaf[Math.min(2, ((n * 2) % 3) + 1)]);
-        }
+      deskShadow(s, p.x - 0.09, p.z - 0.08, p.x + 0.09, p.z + 0.08, -0.04, -0.07);
+      // Draw outlined curved fronds (dark ink outline pass, then cel-shaded leaf body)
+      var fronds = [];
+      for (var n = 0; n < 11; n++) {
+        var a = -1.57 + (n - 5) * 0.24 + (r() - 0.5) * 0.14;
+        var len = (0.28 + r() * 0.18 - Math.abs(n - 5) * 0.012) * k;
+        var droop = (0.11 + Math.abs(n - 5) * 0.03) * k;
+        fronds.push({ a: a, len: len, droop: droop, shade: n % 3 });
       }
-      cylinder(s, p.x, p.z, 0.075, DESK.y - 0.14, DESK.y, K.pot, K.leaf[0]);
+      fronds.forEach(function (f) {
+        for (var j = 0; j <= 18; j++) {
+          var u = j / 18;
+          var lx = base[0] + Math.cos(f.a) * f.len * u;
+          var ly = base[1] + Math.sin(f.a) * f.len * u + f.droop * u * u;
+          var w = u < 0.15 ? 2 : u < 0.72 ? 4 : u < 0.90 ? 3 : 2;
+          rect(s, Math.round(lx - w / 2) - 1, Math.round(ly) - 1, w + 2, 4, K.ink);
+        }
+      });
+      fronds.forEach(function (f) {
+        for (var j = 0; j <= 18; j++) {
+          var u = j / 18;
+          var lx = base[0] + Math.cos(f.a) * f.len * u;
+          var ly = base[1] + Math.sin(f.a) * f.len * u + f.droop * u * u;
+          var w = u < 0.15 ? 2 : u < 0.72 ? 4 : u < 0.90 ? 3 : 2;
+          rect(s, Math.round(lx - w / 2), Math.round(ly), w, 2, K.leaf[f.shade]);
+          if (w >= 3) rect(s, Math.round(lx - w / 2) + 1, Math.round(ly), w - 2, 1, K.leaf[Math.min(2, f.shade + 1)]);
+        }
+      });
+      cylinder(s, p.x, p.z, 0.075, DESK.y - 0.145, DESK.y, K.pot, K.leaf[0], K.ink, 1);
+      // Thick rim collar on pot
+      cylinder(s, p.x, p.z, 0.082, DESK.y - 0.155, DESK.y - 0.125, K.pot, K.leaf[0], K.ink, 1);
     }
 
-    //  Four books in a pile, each a box: the cover on top, the spine to us and
-    //  the block of pages on the side that faces the middle of the room
+    //  Chunky 3D book stack: each book rotated at its own yaw angle with
+    //  crisp dark outlines, recessed striped pages, and inter-book shadows!
     function bookPile(s) {
       var b = L.books, y = DESK.y;
-      var pile = [[0.24, 0.036, 0.17, 0, 0], [0.21, 0.03, 0.15, 1, 0.02], [0.23, 0.04, 0.16, 3, -0.01], [0.18, 0.03, 0.13, 2, 0.03]];
-      shadow(s, b.x, b.z, b.x + 0.25, b.z + 0.17);
+      var pile = [
+        { w: 0.25, h: 0.042, d: 0.18, c: 0, dx: 0,     yaw:  0.14 },
+        { w: 0.22, h: 0.036, d: 0.16, c: 1, dx: 0.012, yaw: -0.09 },
+        { w: 0.24, h: 0.044, d: 0.17, c: 3, dx: -0.01, yaw:  0.22 },
+        { w: 0.19, h: 0.035, d: 0.14, c: 2, dx: 0.018, yaw: -0.15 }
+      ];
+      deskShadow(s, b.x - 0.13, b.z - 0.10, b.x + 0.14, b.z + 0.10, -0.05, -0.07);
       pile.forEach(function (bk) {
-        var x0 = b.x + bk[4], z0 = b.z + (0.17 - bk[2]) / 2, c = K.books[bk[3]], top = y - bk[1];
-        block(s, x0, top, z0, x0 + bk[0], y, z0 + bk[2], {
-          front: function (sx, sy) {
-            var p = atZ(sx, sy, z0), u = (p[0] - x0) / bk[0];
-            return u > 0.12 && u < 0.4 && Math.abs(p[1] - (top + bk[1] / 2)) < 0.006 ? K.page[1] : c;
+        var col = K.books[bk.c];
+        obox(s, {
+          cx: b.x + bk.dx, cy: y - bk.h / 2, cz: b.z,
+          hx: bk.w / 2, hy: bk.h / 2, hz: bk.d / 2, yaw: bk.yaw,
+          faces: {
+            front: function (u, v) {
+              if (u > 0.12 && u < 0.44 && Math.abs(v - 0.5) < 0.16) return K.page[1];
+              if (v < 0.16 || v > 0.84) return col;
+              return col;
+            },
+            right: function (u, v, sx, sy) {
+              // Recessed creamy pages with horizontal page-line texture
+              if (v < 0.15 || v > 0.85) return col;
+              return (sy & 1) ? K.page[0] : K.page[1];
+            },
+            left: col,
+            top: function (u, v, sx, sy) {
+              if (v > 0.88) return rimAt(sx, sy) || K.page[1];
+              return col;
+            }
           },
-          side: function (sx, sy) { return (sy & 1) ? K.page[0] : K.page[1]; },
-          top: function (sx, sy) {
-            var p = atY(sx, sy, top);
-            return p[1] - z0 < 0.012 ? (rimAt(sx, sy) || K.page[1]) : c;
-          }
+          outline: K.ink, crease: K.ink
         });
-        y = top;
+        y -= bk.h;
       });
     }
 
-    //  An open sketchbook lying flat, and a pencil
+    //  Slightly angled 3D open sketchbook with real page thickness, gutter shadow,
+    //  dark outline, and an outlined wooden pencil
     function notebook(s) {
-      var n = L.note, y = DESK.y - 0.004, x0 = n.x, x1 = n.x + 0.38, z0 = n.z, z1 = n.z + 0.24, mid = (x0 + x1) / 2;
-      shadow(s, x0, z0, x1, z1);
-      poly(s, [pr(x0, y, z1), pr(x1, y, z1), pr(x1, y, z0), pr(x0, y, z0)], function (sx, sy) {
-        var p = atY(sx, sy, y), u = p[0], z = p[1];
-        if (Math.abs(u - mid) < 0.006) return K.wood[1];                 // the gutter
-        var fz = (z - z0) / 0.026, ruled = fz - Math.floor(fz) < 0.16 && z > z0 + 0.03 && z < z1 - 0.03;
-        var inset = u - x0 > 0.025 && x1 - u > 0.025 && (u < mid - 0.02 || u > mid + 0.02);
-        if (ruled && inset && hash(Math.floor(fz), u < mid ? 1 : 2, 7) > 0.25) {
-          var len = 0.3 + hash(Math.floor(fz), u < mid ? 3 : 4, 1) * 0.6;
-          var lu = u < mid ? (u - x0) / (mid - x0) : (u - mid) / (x1 - mid);
-          if (lu < len) return K.wood[1];
-        }
-        return dark ? K.page[0] : K.page[1];
-      });
-      var a = pr(mid + 0.04, y, z0 + 0.05), b = pr(x1 - 0.03, y, z0 + 0.16);
-      line(s, a[0], a[1], b[0], b[1], ink(dark ? "#c86a5a" : "#f0905a"));
-      dot(s, a[0], a[1], K.wood[0]);
-    }
-
-    //  Paint colours, the same tubes in both themes; at night they sit in the
-    //  dark of the room, so they are drawn a third of the way into it
-    var PAINT = ["#e0566f", "#ffd27a", "#4f8fd8", "#6fe3a1", "#f08a3a"];
-    function paintInk(c) { return ink(dark ? toward(c, "#0f2830", 0.3) : c); }
-
-    //  A studio easel on the floor in the far left corner: an A-frame with a
-    //  mast, a ledge, and on it a canvas half painted with this very view —
-    //  the sunset over the roofs on the left, bare linen and pencil on the
-    //  right. It stands in the strip the hero card leaves free on its left.
-    function easel(s) {
-      var z = 2.75, x = (W * 0.076 - cam.cx) * z / cam.f, F = ROOM.floor, wood = K.easel;
-      var ledge = -0.16, cw = 0.27, ch = 0.6, cz = z - 0.06, rimc = K.sill;
-      var apex = pr(x, F - 1.95, z + 0.03), back = pr(x, F, z + 0.62);
-      line(s, back[0], back[1], apex[0], apex[1], wood[0], 2);
-      var foot = pr(x, F - 0.3, z), top = pr(x, -0.9, z);
-      line(s, foot[0], foot[1], top[0], top[1], wood[1], 2);
-      line(s, top[0] + 1, top[1], foot[0] + 1, foot[1], rimc);
-      [-0.36, 0.36].forEach(function (dx) {
-        var f = pr(x + dx, F, z - 0.12);
-        line(s, f[0], f[1], apex[0], apex[1], wood[1], 2);
-        line(s, f[0] + (dx > 0 ? 1 : 0), f[1], apex[0] + (dx > 0 ? 1 : 0), apex[1], dx > 0 ? rimc : wood[2]);
-      });
-
-      //  the painting: worked out per pixel from where it falls on the canvas
-      var sky = ["#272552", "#4b386c", "#7e4878", "#b55a77", "#df6f6c", "#ee8268"].map(paintInk);
-      var sun = paintInk("#ffd6a0"), blockInk = paintInk("#1d2846"), lit = paintInk("#ffe2a6");
-      var linen = [paintInk("#bdb8a4"), paintInk("#e4dec8")], pencil = paintInk("#7a7468"), edge = paintInk("#a8a08a");
-      block(s, x - cw, ledge - ch, cz, x + cw, ledge, cz + 0.03, {
-        front: function (sx, sy) {
-          var p = atZ(sx, sy, cz), u = (p[0] - (x - cw)) / (2 * cw), v = (p[1] - (ledge - ch)) / ch;
-          if (u < 0.03 || u > 0.97 || v < 0.03 || v > 0.97) return edge;
-          var col = Math.floor(u * 9), roofs = 0.56 + 0.2 * hash(col, 5, 1);
-          var reach = 0.66 + 0.07 * Math.sin(v * 9) + (hash(Math.floor(v * 30), 1, 2) - 0.5) * 0.08;
-          if (u > reach) {                                        // not painted yet
-            var gu = u * 9 - col;
-            if (Math.abs(v - roofs) < 0.014 || (v > roofs && (gu < 0.06 || gu > 0.94))) return pencil;
-            return tone(linen, 0.6 + (u - reach) * 0.8, sx, sy);
+      var n = L.note, y = DESK.y, hw = 0.21, hd = 0.135, th = 0.014, yaw = 0.11;
+      deskShadow(s, n.x - hw, n.z - hd, n.x + hw, n.z + hd, -0.03, -0.04);
+      obox(s, {
+        cx: n.x, cy: y - th / 2, cz: n.z,
+        hx: hw, hy: th / 2, hz: hd, yaw: yaw,
+        faces: {
+          front: function (u, v, sx, sy) { return (sy & 1) ? K.page[0] : K.page[1]; },
+          right: K.page[0],
+          left: K.wood[1],
+          top: function (u, v, sx, sy) {
+            if (Math.abs(u - 0.5) < 0.024) return K.wood[0]; // deep binding gutter
+            if (Math.abs(u - 0.5) < 0.055) return K.page[0]; // curved page shadow into gutter
+            // Sketch lines & ruled notes
+            var row = v * 9, fz = row - Math.floor(row);
+            if (fz < 0.20 && v > 0.12 && v < 0.88 && u > 0.07 && u < 0.93 && Math.abs(u - 0.5) > 0.07) {
+              var side = u < 0.5 ? 1 : 2;
+              var len = 0.32 + hash(Math.floor(row), side, 4) * 0.58;
+              var lu = u < 0.5 ? (u - 0.07) / 0.36 : (u - 0.57) / 0.36;
+              if (lu > 0 && lu < len && hash(Math.floor(row), side, 7) > 0.22) return K.wood[1];
+            }
+            return dark ? K.page[0] : K.page[1];
           }
-          if (v > roofs) return hash(Math.floor(u * 40), Math.floor(v * 30), 3) > 0.84 ? lit : blockInk;
-          var du = (u - 0.34) * 1.3, dv = v - 0.46;
-          if (du * du + dv * dv < 0.006) return sun;
-          return tone(sky, v / roofs * 1.05, sx, sy);
         },
-        side: function (sx, sy) { return (sy & 1) ? edge : linen[0]; }
+        outline: K.ink, crease: K.ink
       });
-      //  the ledge it rests on, and a brush left lying on it
-      block(s, x - 0.38, ledge, z - 0.1, x + 0.38, ledge + 0.035, z + 0.01, { front: wood[1], under: wood[0] });
-      var l0 = pr(x - 0.38, ledge, z - 0.1), l1 = pr(x + 0.38, ledge, z - 0.1);
-      rect(s, l0[0], l0[1], l1[0] - l0[0], 1, wood[2]);
-      var b0 = pr(x - 0.05, ledge - 0.012, z - 0.06), b1 = pr(x + 0.22, ledge - 0.012, z - 0.06);
-      line(s, b0[0], b0[1], b1[0], b1[1], paintInk("#c84a3a"));
-      dot(s, b1[0], b1[1], paintInk("#c0c8cc"));
-      dot(s, b1[0] + 1, b1[1], paintInk(PAINT[4]));
-      //  the clamp that holds the canvas at the top
-      var c0 = pr(x - 0.05, ledge - ch - 0.04, cz), c1 = pr(x + 0.05, ledge - ch + 0.02, cz);
-      rect(s, c0[0], c0[1], c1[0] - c0[0], c1[1] - c0[1], wood[1]);
-      rect(s, c0[0], c0[1], c1[0] - c0[0], 1, rimc);
+      // Outlined pencil lying across the right page
+      var a = pr(n.x + 0.04, y - th - 0.004, n.z - 0.04);
+      var b = pr(n.x + 0.18, y - th - 0.004, n.z + 0.06);
+      line(s, a[0], a[1] + 1, b[0], b[1] + 1, K.shadow, 2);
+      line(s, a[0], a[1], b[0], b[1], K.ink, 3);
+      line(s, a[0], a[1], b[0], b[1], ink(dark ? "#d4725a" : "#f2945a"), 1);
+      dot(s, a[0], a[1], K.ink);
     }
 
-    //  One brush: a handle, a band of metal, the bristles, dipped in a colour
     function brush(s, a, b, handle, paint) {
       var p = pr(a[0], a[1], a[2]), q = pr(b[0], b[1], b[2]);
       var lerp = function (t) { return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]; };
-      var f = lerp(0.72), h = lerp(0.84);
-      line(s, p[0], p[1], f[0], f[1], handle, 2);
-      line(s, f[0], f[1], h[0], h[1], ink(dark ? "#7f9aa0" : "#d0dade"), 2);
-      line(s, h[0], h[1], q[0], q[1], paint);
+      var f = lerp(0.70), h = lerp(0.84);
+      // Dark outline pass
+      line(s, p[0], p[1], q[0], q[1], K.ink, 3);
+      // Handle, metal ferrule, coloured bristles
+      line(s, p[0], p[1], f[0], f[1], handle, 1);
+      line(s, f[0], f[1], h[0], h[1], ink(dark ? "#8aaab0" : "#d8e4e8"), 1);
+      line(s, h[0], h[1], q[0], q[1], paint, 1);
     }
 
-    //  On the desk beside the sketchbook: three tubes of paint lying where
-    //  they were dropped, a squeezed-out blob, and two brushes
+    //  Angled 3D paint tubes with dark outlines, caps, crimp ends, and paint dab
     function paints(s) {
-      var y = DESK.y, d = 0.024, len = 0.09, ox = Math.min(L.note.x + 0.4, L.mug.x - 0.16);   // clear of the mug
-      [[ox - 0.02, 1.1, 2], [ox + 0.03, 1.055, 1], [ox - 0.05, 1.0, 0]].forEach(function (t) {
-        var x0 = t[0], z0 = t[1], c = paintInk(PAINT[t[2]]), cap = ink(dark ? "#1a2228" : "#2a3440"), label = paintInk("#eef3f2");
-        var crimp = ink(dark ? "#6f8a90" : "#b8c4c8");
-        var tube = function (u, sx, sy) {
-          if (u < 0.14) return cap;
-          if (u > 0.9) return (sx & 1) ? crimp : label;
-          if (u > 0.4 && u < 0.7) return label;
+      var y = DESK.y, d = 0.026, len = 0.095;
+      var ox = Math.min(L.note.x + 0.28, L.mug.x - 0.16);
+      [[ox - 0.01, 1.72, 2, 0.18], [ox + 0.05, 1.65, 1, -0.22], [ox - 0.04, 1.59, 0, 0.08]].forEach(function (t) {
+        var cx = t[0], cz = t[1], c = paintInk(PAINT[t[2]]);
+        var cap = ink(dark ? "#162028" : "#26323e"), label = paintInk("#eef4f2");
+        var crimp = ink(dark ? "#6d8a92" : "#b8c6ca");
+        var tube = function (u, v, sx) {
+          if (u < 0.15) return cap;
+          if (u > 0.88) return (sx & 1) ? crimp : label;
+          if (u > 0.38 && u < 0.68) return label;
           return c;
         };
-        shadow(s, x0, z0, x0 + len, z0 + d);
-        block(s, x0, y - d, z0, x0 + len, y, z0 + d, {
-          front: function (sx, sy) { return tube((atZ(sx, sy, z0)[0] - x0) / len, sx, sy); },
-          top: function (sx, sy) {
-            var p = atY(sx, sy, y - d), u = (p[0] - x0) / len;
-            return p[1] - z0 < d * 0.4 && u > 0.14 && u < 0.9 ? (rimAt(sx, sy) || label) : tube(u, sx, sy);
+        deskShadow(s, cx - len / 2, cz - d / 2, cx + len / 2, cz + d / 2, -0.02, -0.03);
+        obox(s, {
+          cx: cx, cy: y - d / 2, cz: cz, hx: len / 2, hy: d / 2, hz: d / 2, yaw: t[3],
+          faces: {
+            front: tube,
+            top: function (u, v, sx, sy) {
+              return v > 0.6 && u > 0.15 && u < 0.88 ? (rimAt(sx, sy) || label) : tube(u, v, sx);
+            },
+            left: cap, right: crimp
           },
-          side: cap
+          outline: K.ink, crease: K.ink
         });
       });
-      var blob = pr(ox + 0.07, y, 1.0);
+      var blob = pr(ox + 0.07, y - 0.002, 1.56);
+      oval(s, blob[0], blob[1], 3.5, 2.2, K.ink);
       oval(s, blob[0], blob[1], 2.5, 1.5, paintInk(PAINT[0]));
-      dot(s, blob[0] - 1, blob[1] - 1, paintInk("#ffb0b8"));
-      brush(s, [ox + 0.03, y - 0.006, 0.93], [ox + 0.06, y - 0.006, 0.76], paintInk("#2a2a3a"), paintInk(PAINT[2]));
-      brush(s, [ox - 0.01, y - 0.006, 0.95], [ox + 0.03, y - 0.006, 0.79], paintInk("#e0b050"), paintInk(PAINT[0]));
+      dot(s, blob[0] - 1, blob[1] - 1, paintInk("#ffb8c0"));
+      brush(s, [ox + 0.02, y - 0.006, 1.54], [ox + 0.06, y - 0.006, 1.38], paintInk("#2a2c3e"), paintInk(PAINT[2]));
     }
 
-    //  A glass jar of brushes, bristles up, at the near left of the desk
+    //  Outlined glass brush jar with glossy highlight, water volume & 3D brushes
     function brushJar(s) {
-      var x = L.note.x - 0.13, z = 0.86, y = DESK.y, h = 0.11, top = y - h;
-      shadow(s, x - 0.05, z - 0.05, x + 0.05, z + 0.05);
-      var handles = ["#c84a3a", "#e0b050", "#2a2a3a", "#c84a3a"];
-      [[-0.06, -0.012], [0.05, 0.01], [-0.015, 0.004], [0.025, -0.008]].forEach(function (lean, i) {
-        brush(s, [x + lean[1], top + 0.01, z], [x + lean[0], top - 0.2 + i * 0.015, z - 0.01], paintInk(handles[i]), paintInk(PAINT[i + 1]));
+      var x = L.note.x - 0.29, z = 1.46, y = DESK.y, h = 0.115, top = y - h;
+      deskShadow(s, x - 0.055, z - 0.055, x + 0.055, z + 0.055, -0.03, -0.05);
+      var handles = ["#c84a3a", "#e0b050", "#2a2e42", "#c84a3a"];
+      [[-0.065, -0.012], [0.055, 0.012], [-0.015, 0.004], [0.025, -0.008]].forEach(function (lean, i) {
+        brush(s, [x + lean[1], top + 0.01, z], [x + lean[0], top - 0.19 + i * 0.015, z - 0.01], paintInk(handles[i]), paintInk(PAINT[i + 1]));
       });
-      var c = cylinder(s, x, z, 0.045, top, y, K.jar, K.water);
-      rect(s, c.x - c.rx, c.y + (c.by - c.y) * 0.45, c.rx * 2, 1, K.jar[2]);   // the water line
+      var c = cylinder(s, x, z, 0.048, top, y, K.jar, K.water, K.ink, 1);
+      rect(s, c.x - c.rx + 1, c.y + (c.by - c.y) * 0.44, c.rx * 2 - 2, 1, K.jar[2]);
+      // Crisp vertical glass specular streak
+      rect(s, c.x + c.rx * 0.45, c.y + 3, 1, (c.by - c.y) - 6, K.rim);
     }
 
+    //  Iconic 3D Architect / Pixar Desk Lamp (chunky outlined double-bar arm,
+    //  bolted elbow joint, faceted cel-shaded conical shade, glowing bulb — sample.png!)
     function lamp(s) {
       var b = L.lamp, y = DESK.y, m = K.metal;
-      shadow(s, b.x - 0.08, b.z - 0.08, b.x + 0.08, b.z + 0.08);
-      cylinder(s, b.x, b.z, 0.08, y - 0.025, y, m);
-      var hinge = pr(b.x, y - 0.03, b.z), elbow = pr(b.x + 0.05, y - 0.36, b.z + 0.05);
-      var head3 = [b.x - 0.25, y - 0.47, b.z - 0.1], head = pr(head3[0], head3[1], head3[2]);
-      [[2, m[0]], [1, m[2]]].forEach(function (pass) {
-        line(s, hinge[0], hinge[1], elbow[0], elbow[1], pass[1], pass[0]);
-        line(s, elbow[0], elbow[1], head[0], head[1], pass[1], pass[0]);
-      });
-      oval(s, elbow[0], elbow[1], 2, 2, m[0]);
-      //  the shade: a cone from the head toward the desk, tipped a little at us
-      var mouth3 = [head3[0] - 0.05, head3[1] + 0.12, head3[2] - 0.05], mouth = pr(mouth3[0], mouth3[1], mouth3[2]);
+      deskShadow(s, b.x - 0.10, b.z - 0.09, b.x + 0.10, b.z + 0.09, -0.04, -0.07);
+      // Heavy stepped cylindrical base with crisp dark outline
+      cylinder(s, b.x, b.z, 0.092, y - 0.032, y, m, m[2], K.ink, -1);
+      cylinder(s, b.x, b.z, 0.048, y - 0.055, y - 0.030, m, m[2], K.ink, -1);
+
+      var hinge = pr(b.x, y - 0.055, b.z);
+      var elbow = pr(b.x + (L.wide ? 0.05 : 0.01), y - 0.39, b.z + 0.05);
+      var head3 = [b.x - 0.22, y - 0.50, b.z - 0.09];
+      var head = pr3(head3);
+
+      // Double-bar parallelogram lower arm (crisp dark outline + bright top strut!)
+      line(s, hinge[0] - 2, hinge[1], elbow[0] - 2, elbow[1], K.ink, 3);
+      line(s, hinge[0] + 2, hinge[1], elbow[0] + 2, elbow[1], K.ink, 3);
+      line(s, hinge[0] - 2, hinge[1], elbow[0] - 2, elbow[1], m[2], 1);
+      line(s, hinge[0] + 2, hinge[1], elbow[0] + 2, elbow[1], m[1], 1);
+
+      // Double-bar upper arm reaching over the laptop
+      line(s, elbow[0], elbow[1] - 2, head[0], head[1] - 2, K.ink, 3);
+      line(s, elbow[0], elbow[1] + 2, head[0], head[1] + 2, K.ink, 3);
+      line(s, elbow[0], elbow[1] - 2, head[0], head[1] - 2, m[3], 1);
+      line(s, elbow[0], elbow[1] + 2, head[0], head[1] + 2, m[1], 1);
+
+      // Bolted circular elbow joint
+      oval(s, elbow[0], elbow[1], 3.4, 3.4, K.ink);
+      oval(s, elbow[0], elbow[1], 2.2, 2.2, m[2]);
+      dot(s, elbow[0] - 1, elbow[1] - 1, m[3]);
+
+      // Conical 3D shade with crisp dark silhouette outline & cel bands
+      var mouth3 = [head3[0] - 0.06, head3[1] + 0.135, head3[2] - 0.05];
+      var mouth = pr3(mouth3);
       var ax = mouth[0] - head[0], ay = mouth[1] - head[1], al = Math.sqrt(ax * ax + ay * ay) || 1;
       ax /= al; ay /= al;
-      var nx = -ay, ny = ax, R = 0.085 * px(mouth3[2]), ra = 1.6;
-      poly(s, [[head[0] + nx * ra, head[1] + ny * ra], [mouth[0] + nx * R, mouth[1] + ny * R], [mouth[0] - nx * R, mouth[1] - ny * R], [head[0] - nx * ra, head[1] - ny * ra]], function (sx, sy) {
+      var nx = -ay, ny = ax, R = 0.098 * px(mouth3[2]), ra = 2.6;
+
+      var shadePts = [
+        [head[0] + nx * ra, head[1] + ny * ra],
+        [mouth[0] + nx * R, mouth[1] + ny * R],
+        [mouth[0] - nx * R, mouth[1] - ny * R],
+        [head[0] - nx * ra, head[1] - ny * ra]
+      ];
+      // Cap cylinder at top of shade
+      oval(s, head[0], head[1], 3.8, 3.6, K.ink);
+      oval(s, head[0], head[1], 2.6, 2.4, m[1]);
+      // Shade cone body
+      poly(s, shadePts, function (sx, sy) {
         var u = ((sx + 0.5 - head[0]) * nx + (sy + 0.5 - head[1]) * ny) / R;
-        return u < -0.55 ? (rimAt(sx, sy) || m[2]) : tone(m, 0.55 - u * 0.4, sx, sy);
+        if (u < -0.52) return m[3];
+        if (u < -0.05) return m[2];
+        if (u < 0.45) return m[1];
+        return m[0];
       });
-      oval(s, head[0], head[1], 2.5, 2.5, m[0]);
-      oval(s, mouth[0], mouth[1], R, R * 0.42, m[1], nx, ny);
-      oval(s, mouth[0] + ax, mouth[1] + ay, R - 1, R * 0.42 - 0.6, K.inside, nx, ny);
+      // Crisp 1px outline along cone sides & rim
+      line(s, shadePts[0][0], shadePts[0][1], shadePts[1][0], shadePts[1][1], K.ink);
+      line(s, shadePts[3][0], shadePts[3][1], shadePts[2][0], shadePts[2][1], K.ink);
+      oval(s, mouth[0], mouth[1], R + 1, R * 0.44 + 1, K.ink, nx, ny);
+      oval(s, mouth[0], mouth[1], R, R * 0.44, m[2], nx, ny);
+      oval(s, mouth[0] + ax * 0.8, mouth[1] + ay * 0.8, R - 1.2, R * 0.44 - 0.9, K.inside, nx, ny);
+      // Visible bulb silhouette tucked inside the shade
+      oval(s, mouth[0] - ax * 1.2, mouth[1] - ay * 1.2, R * 0.34, R * 0.28, dark ? m[1] : ink("#ffffff"));
+
       L.head = mouth;
-      L.headAxis = [nx, ny, R];
+      L.headAxis = [nx, ny, R, ax, ay];
     }
-    //  With the lamp on, the mouth of the shade burns white and haloes
+
     function bulbOn(s) {
-      var m = L.head, n = L.headAxis, halo = ink("#bff5e6");
-      oval(s, m[0], m[1] + 2, n[2] + 4, n[2] * 0.42 + 4, function (x, y) {
-        return (s.px[y * s.w + x] >>> 24) === 255 && ((x + y) & 1) ? halo : 0;
+      var m = L.head, n = L.headAxis;
+      // Glowing mouth + subtle stepped light rim
+      oval(s, m[0], m[1], n[2] - 1, n[2] * 0.44 - 0.8, ink("#ffffff"), n[0], n[1]);
+      oval(s, m[0], m[1] + 2, n[2] + 3, n[2] * 0.44 + 3, function (x, y) {
+        return (s.px[y * s.w + x] >>> 24) === 255 && ((x + y) & 1) ? ink("#d4fff2") : 0;
       }, n[0], n[1]);
-      oval(s, m[0], m[1], n[2] - 1, n[2] * 0.42 - 0.6, ink("#ffffff"), n[0], n[1]);
     }
 
+    //  Angled 3D Laptop with tilted screen lid, beveled aluminum deck, recessed
+    //  keyboard island, crisp 1px dark outlines, and perspective-mapped live screen!
     function laptop(s) {
-      var l = L.lap, x0 = l.x - LAP.hw, x1 = l.x + LAP.hw, y = DESK.y, t = LAP.t, zf = l.z - LAP.deck;
-      shadow(s, x0, zf, x1, l.z + 0.02);
-      //  the deck: a slab with the keyboard laid out on its top in perspective
-      block(s, x0, y - t, zf, x1, y, l.z, {
-        front: K.deck[0],
-        side: function (sx, sy) { return rimAt(sx, sy) || K.deck[0]; },
-        top: function (sx, sy) {
-          var p = atY(sx, sy, y - t), u = p[0] - x0, w = l.z - p[1];
-          if (w > 0.022 && w < 0.112 && u > 0.022 && u < LAP.hw * 2 - 0.022) {
-            var ku = (u - 0.022) / 0.0181, kw = (w - 0.022) / 0.0182;
-            if (ku - Math.floor(ku) > 0.16 && kw - Math.floor(kw) > 0.18) return dark && kw < 1 ? K.keyGlow : K.key;
+      var l = L.lap, y = DESK.y, t = LAP.t, yaw = l.yaw;
+      var cyw = Math.cos(yaw), syw = Math.sin(yaw);
+      deskShadow(s, l.x - LAP.hw - 0.02, l.z - LAP.deck * 0.55, l.x + LAP.hw + 0.02, l.z + LAP.deck * 0.55, -0.04, -0.06);
+
+      // 1. Thick beveled 3D aluminum base deck (rotated by yaw!)
+      obox(s, {
+        cx: l.x, cy: y - t / 2, cz: l.z,
+        hx: LAP.hw, hy: t / 2, hz: LAP.deck / 2, yaw: yaw,
+        faces: {
+          front: function (u, v) { return v < 0.35 ? K.deck[2] : K.deck[0]; },
+          left: function (u, v, sx, sy) { return rimAt(sx, sy) || K.deck[2]; },
+          right: K.deck[0],
+          top: function (u, v, sx, sy) {
+            // u: 0..1 left-to-right, v: 0..1 back(hinge)-to-front(palmrest)
+            if (v > 0.94) return rimAt(sx, sy) || K.deck[2];
+            // Recessed keyboard island
+            if (v > 0.08 && v < 0.54 && u > 0.07 && u < 0.93) {
+              var ku = (u - 0.07) / 0.86 * 13;
+              var kv = (v - 0.08) / 0.46 * 5;
+              if (ku - Math.floor(ku) > 0.16 && kv - Math.floor(kv) > 0.20) {
+                return dark && kv < 1.0 ? K.keyGlow : K.key;
+              }
+              return K.ink;
+            }
+            // Recessed glass trackpad
+            if (v > 0.60 && v < 0.90 && u > 0.33 && u < 0.67) {
+              if (u < 0.345 || u > 0.655 || v < 0.618 || v > 0.882) return K.deck[0];
+              return K.pad;
+            }
+            return cel(K.deck, 0.35 + v * 0.55, sx, sy, 0.2);
           }
-          if (w > 0.13 && w < 0.205 && Math.abs(u - LAP.hw) < 0.06) return K.pad;
-          if (w > LAP.deck - 0.008) return rimAt(sx, sy) || K.deck[2];
-          return tone(K.deck, 0.35 + w * 1.6, sx, sy);
-        }
+        },
+        outline: K.ink, crease: K.ink
       });
-      //  the lid, upright: a thin slab with the screen inset in its face
-      var top = y - t - LAP.lid;
-      block(s, x0, top, l.z, x1, y - t, l.z + 0.012, {
-        front: K.lid[1],
-        side: function (sx, sy) { return rimAt(sx, sy) || K.lid[0]; },
-        top: K.lid[2]
+
+      // 2. Tilted 3D screen lid (leaning back ~10 deg from the hinge!)
+      var tilt = 0.18, ct = Math.cos(tilt), st = Math.sin(tilt);
+      var lidMidY = (y - t) - (LAP.lid / 2) * ct;
+      var lidLocalZ = LAP.deck / 2 + (LAP.lid / 2) * st + 0.008;
+      var lidCx = l.x + lidLocalZ * syw;
+      var lidCz = l.z + lidLocalZ * cyw;
+
+      obox(s, {
+        cx: lidCx, cy: lidMidY, cz: lidCz,
+        hx: LAP.hw, hy: LAP.lid / 2, hz: 0.011, yaw: yaw, pitch: -tilt,
+        faces: {
+          front: function (u, v) {
+            // Crisp dark bezel around the screen inset
+            if (u < 0.05 || u > 0.95 || v < 0.05 || v > 0.93) return K.lid[1];
+            return ink("#09161d");
+          },
+          left: function (u, v, sx, sy) { return rimAt(sx, sy) || K.lid[2]; },
+          right: K.lid[0],
+          top: K.lid[2]
+        },
+        outline: K.ink, crease: K.ink
       });
-      var a = pr(x0, top, l.z), b = pr(x1, top, l.z);
-      rect(s, a[0], a[1], b[0] - a[0], 1, K.lid[2]);
-      var sc = L.screen;
-      rect(s, sc.x - 1, sc.y - 1, sc.w + 2, sc.h + 2, K.lid[0]);
-      rect(s, sc.x, sc.y, sc.w, sc.h, ink("#0b1a20"));
-      dot(s, (a[0] + b[0]) / 2, a[1] + 1, ink("#7fe8c8"));              // webcam light
+
+      // Dark inner screen border + tiny glowing webcam LED
+      var sq = L.screenPts;
+      outlinePoly(s, sq, K.ink);
+      dot(s, (sq[0][0] + sq[1][0]) / 2, (sq[0][1] + sq[1][1]) / 2 - 1, ink("#7ff0cc"));
     }
 
+    //  Chunky 3D outlined ceramic coffee mug with visible inner wall, coffee
+    //  surface, and thick 3D C-handle
     function mug(s) {
-      var m = L.mug, y = DESK.y, top = y - 0.1;
-      shadow(s, m.x - 0.05, m.z - 0.05, m.x + 0.05, m.z + 0.05);
-      var c = cylinder(s, m.x, m.z, 0.043, top, y, K.mug, K.mug[2]);
-      oval(s, c.x, c.y + 0.5, c.rx - 1, Math.max(0.8, c.ry - 0.8), ink(P.coffee));
-      //  the handle, on the side away from the screen
-      var hx = c.x - c.rx, hy = c.y + (c.by - c.y) * 0.25, hh = (c.by - c.y) * 0.5, hw = Math.max(2, c.rx * 0.5);
-      rect(s, hx - hw, hy, hw, 1, K.mug[1]);
+      var m = L.mug, y = DESK.y, top = y - 0.115;
+      deskShadow(s, m.x - 0.055, m.z - 0.055, m.x + 0.055, m.z + 0.055, -0.035, -0.05);
+      // Chunky 3D outlined handle on the left side (away from laptop)
+      var cPos = pr(m.x, top, m.z), bPos = pr(m.x, y, m.z), rx = 0.048 * px(m.z);
+      var hx = cPos[0] - rx, hy = cPos[1] + (bPos[1] - cPos[1]) * 0.22;
+      var hh = (bPos[1] - cPos[1]) * 0.56, hw = Math.max(3, rx * 0.55);
+      rect(s, hx - hw - 1, hy - 1, hw + 2, 3, K.ink);
+      rect(s, hx - hw - 1, hy - 1, 3, hh + 2, K.ink);
+      rect(s, hx - hw - 1, hy + hh - 2, hw + 2, 3, K.ink);
+      rect(s, hx - hw, hy, hw, 1, K.mug[2]);
       rect(s, hx - hw, hy, 1, hh, K.mug[1]);
       rect(s, hx - hw, hy + hh - 1, hw, 1, K.mug[0]);
+
+      var c = cylinder(s, m.x, m.z, 0.048, top, y, K.mug, K.mug[2], K.ink, 1);
+      oval(s, c.x, c.y + 0.2, Math.max(1.5, c.rx - 1.3), Math.max(1.0, c.ry - 0.7), ink(P.coffee));
+      // Tiny coffee specular glint
+      dot(s, c.x + c.rx * 0.32, c.y + 0.2, ink("#6a4236"));
       L.steam = { x: c.x, y: c.y };
     }
 
-    //  Light the baked room. Each lamp is a falloff quantised into steps and
-    //  dithered between them, so the pools of light have pixel-art edges rather
-    //  than a smooth gradient laid over the top.
-    function light(s) {
-      var d8 = new Uint8ClampedArray(s.img.data.buffer), sc = L.screen, k = cam.f / 225, lamps = [];
-      if (dark) {
-        lamps.push({ x: sc.x + sc.w / 2, y: sc.y + sc.h * 0.75, rx: 120 * k, ry: 78 * k, c: [80, 228, 205], k: 0.7 });
-        lamps.push({ x: (L.glass.x0 + L.glass.x1) / 2, y: L.glass.y1 + 8, rx: W * 0.6, ry: 40 * k, c: [236, 104, 124], k: 0.4 });
-      } else {
-        lamps.push({ x: L.head[0], y: L.head[1] + 10, rx: W * 0.95, ry: H, c: [200, 255, 236], k: 0.36 });
-        lamps.push({ x: L.head[0], y: L.head[1] + 24 * k, rx: 84 * k, ry: 62 * k, c: [236, 255, 246], k: 0.5 });
-      }
-      var STEPS = 7;
+    //  Targeted directional lighting pass:
+    //  Instead of blurring the entire room in noisy Bayer static, this casts a
+    //  clean, crisp cel-stepped diagonal lamp cone in Light Mode (like sample.png!)
+    //  and a tight cyan screen glow onto the immediate desk/mug in Dark Mode.
+    function directionalLight(s) {
+      var d8 = new Uint8ClampedArray(s.img.data.buffer);
+      var sc = L.screenBox, k = cam.f / 225;
+      var hm = L.head;
+      // The solid desk tabletop blocks overhead lamp light from spilling onto the floor underneath
+      var deskCutY = pr(0, DESK.y + DESK.t * 0.4, DESK.z0)[1];
+
       for (var y = 0; y < H; y++) {
         for (var x = 0; x < W; x++) {
           var i = (y * W + x) * 4;
-          if (d8[i + 3] < 255) continue;                        // glass
-          for (var n = 0; n < lamps.length; n++) {
-            var l = lamps[n], dx = (x - l.x) / l.rx, dy = (y - l.y) / l.ry;
-            var v = 1 - Math.sqrt(dx * dx + dy * dy);
-            if (v <= 0) continue;
-            v = Math.floor(v * STEPS + bayer(x, y)) / STEPS * l.k;
-            for (var ch = 0; ch < 3; ch++) d8[i + ch] = d8[i + ch] + l.c[ch] * v * (0.16 + d8[i + ch] / 255 * 0.84) * 0.8;
+          if (d8[i + 3] < 255) continue;
+          // Preserve crisp 1px dark ink outlines untouched!
+          if (d8[i] < 14 && d8[i + 1] < 26 && d8[i + 2] < 36) continue;
+
+          var boost = 0, cr = 0, cg = 0, cb = 0;
+          if (dark) {
+            // Focused cyan bounce from the laptop screen onto nearby desk & mug
+            var dx = (x - (sc.x + sc.w * 0.45)) / (78 * k);
+            var dy = (y - (sc.y + sc.h * 0.85)) / (52 * k);
+            var d = Math.sqrt(dx * dx + dy * dy);
+            if (d < 1) {
+              var v = 1 - d;
+              // Clean 3-band cel step with narrow dither seam
+              var q = Math.floor(v * 3 + (bayer(x, y) - 0.5) * 0.45) / 3;
+              if (q > 0) { boost = q * 0.36; cr = 88; cg = 236; cb = 212; }
+            }
+          } else if (y <= deskCutY) {
+            // Crisp diagonal volumetric light cone pouring down-left from lamp mouth (occluded by desk!)
+            var vx = x - hm[0], vy = y - hm[1];
+            if (vy > -2) {
+              var ax = -0.46, ay = 0.89;
+              var along = vx * ax + vy * ay;
+              var perp = Math.abs(vx * (-ay) + vy * ax);
+              var coneR = 9 * k + along * 0.58;
+              if (along > 0 && along < 175 * k && perp < coneR) {
+                var edgeSoft = clamp((coneR - perp) / (8 * k), 0, 1);
+                var fall = (1 - along / (175 * k) * 0.65) * edgeSoft;
+                var q2 = Math.floor(fall * 3 + (bayer(x, y) - 0.5) * 0.28) / 3;
+                if (q2 > 0) { boost = q2 * 0.62; cr = 236; cg = 255; cb = 238; }
+              }
+            }
+          }
+          if (boost > 0) {
+            d8[i]     = Math.min(255, d8[i]     + cr * boost * (0.22 + d8[i] / 255 * 0.78));
+            d8[i + 1] = Math.min(255, d8[i + 1] + cg * boost * (0.22 + d8[i + 1] / 255 * 0.78));
+            d8[i + 2] = Math.min(255, d8[i + 2] + cb * boost * (0.22 + d8[i + 2] / 255 * 0.78));
           }
         }
       }
     }
 
     // =======================================================================
-    //  7. Frame
+    //  7. Frame (12 fps animated elements)
     // =======================================================================
     function fill(x, y, w, h, color) {
       g.fillStyle = color;
@@ -1249,7 +1981,7 @@
     function paintSky(t) {
       for (var k = 0; k < stars.length; k++) {
         var st = stars[k], on = Math.sin(t * st.v + st.p);
-        if (st.big && on > -0.2) {                             // a four-point glint
+        if (st.big && on > -0.2) {
           fill(st.x - 1, st.y, 3, 1, CITY.star[1]);
           fill(st.x, st.y - 1, 1, 3, CITY.star[1]);
           if (on > 0.5) {
@@ -1259,9 +1991,9 @@
           fill(st.x, st.y, 1, 1, "#ffffff");
         } else if (!st.big && on > 0.55) fill(st.x, st.y, 1, 1, "#ffffff");
       }
-      // a plane crossing high up, strobing
       var gl = L.glass, w = gl.x1 - gl.x0;
-      var px0 = gl.x0 + Math.round((t * 4.2) % (w + 60)) - 30, py = Math.round(gl.y0 + (cam.cy - gl.y0) * 0.38 - (px0 - gl.x0) * 0.04);
+      var px0 = gl.x0 + Math.round((t * 4.2) % (w + 60)) - 30;
+      var py = Math.round(gl.y0 + (cam.cy - gl.y0) * 0.36 - (px0 - gl.x0) * 0.04);
       fill(px0, py, 2, 1, "#5a4f8c");
       if (t % 1.4 < 0.17) fill(px0 + 2, py, 1, 1, "#ffffff");
       else if (t % 1.4 > 0.7 && t % 1.4 < 0.95) fill(px0 - 1, py, 1, 1, "#ff5a5a");
@@ -1287,34 +2019,38 @@
       }
     }
 
-    //  The train: five cars, each a box whose roof we look down on
+    //  3D outlined elevated train cars with sloped roof, windows, and headlight
     function train(t) {
-      var dy = -shiftOf("mid"), z = RAIL.z, yb = RAIL.y, yt = yb - 3.2, len = 14, cars = 5;
-      var span = 260, head = ((t * 22) % (span + cars * len)) - span / 2;
+      var dy = -shiftOf("mid"), z = RAIL.z, yb = RAIL.y, yt = yb - 3.4, len = 14.5, cars = 5;
+      var span = 270, head = ((t * 22) % (span + cars * len)) - span / 2;
       for (var k = 0; k < cars; k++) {
-        var x0 = head - (k + 1) * len, x1 = x0 + len - 0.6;
-        var a = pr(x0, yt, z), b = pr(x1, yb, z), roofBack = pr(x0, yt, z + 3);
-        if (b[0] < 0 || a[0] > W) continue;
-        fill(a[0], roofBack[1] + dy, b[0] - a[0], a[1] - roofBack[1] + 1, "#7fd0c8");
-        fill(a[0], a[1] + 1 + dy, b[0] - a[0], b[1] - a[1] - 1, "#2a4a5c");
-        fill(a[0], b[1] - 2 + dy, b[0] - a[0], 1, "#e0566f");
-        for (var wx = x0 + 1; wx < x1 - 1.5; wx += 2.6) {
-          var wa = pr(wx, yt + 0.9, z), wb = pr(wx + 1.4, yt + 2, z);
-          fill(wa[0], wa[1] + dy, Math.max(1, wb[0] - wa[0]), Math.max(1, wb[1] - wa[1]), "#ffe6a3");
+        var x0 = head - (k + 1) * len, x1 = x0 + len - 0.7;
+        var a = pr(x0, yt, z), b = pr(x1, yb, z), roofBack = pr(x0, yt, z + 3.2);
+        if (b[0] < -4 || a[0] > W + 4) continue;
+        var cw = Math.max(2, Math.round(b[0] - a[0]));
+        var ch = Math.max(3, Math.round(b[1] - a[1]));
+        var rh = Math.max(1, Math.round(a[1] - roofBack[1]));
+        // Crisp 1px dark outline around car silhouette
+        fill(a[0] - 1, roofBack[1] - 1 + dy, cw + 2, rh + ch + 2, "#090f20");
+        fill(a[0], roofBack[1] + dy, cw, rh, "#7fd4cc");
+        fill(a[0], a[1] + dy, cw, ch, "#234358");
+        fill(a[0], b[1] - 2 + dy, cw, 1, "#e65e72");
+        for (var wx = x0 + 1.1; wx < x1 - 1.5; wx += 2.6) {
+          var wa = pr(wx, yt + 0.9, z), wb = pr(wx + 1.5, yt + 2.1, z);
+          fill(wa[0], wa[1] + dy, Math.max(1, wb[0] - wa[0]), Math.max(1, wb[1] - wa[1]), "#ffeba8");
         }
-        if (k === 0) fill(b[0] - 1, b[1] - 3 + dy, 2, 1, "#fff6d0");
+        if (k === 0) fill(b[0] - 1, b[1] - 3 + dy, 2, 1, "#fff8d6");
       }
     }
 
     function paintSign(s, t) {
       var y = s.y - shiftOf("near"), n;
-      //  a tired tube on the neon, a rarer stutter on the board
       var dim = s.across
         ? (t % 13 > 9.3 && t % 13 < 9.42)
         : (t % 9 > 6.1 && t % 9 < 6.25) || (t % 9 > 6.45 && t % 9 < 6.55);
-      if (!dim) {                                              // spill on the wall behind
+      if (!dim) {
         var glow = s.across ? s.fill : s.ink;
-        g.globalAlpha = 0.13; fill(s.x - 3, y - 3, s.w + 6, s.h + 6, glow);
+        g.globalAlpha = 0.14; fill(s.x - 3, y - 3, s.w + 6, s.h + 6, glow);
         g.globalAlpha = 0.12; fill(s.x - 1, y - 1, s.w + 2, s.h + 2, glow);
         g.globalAlpha = 1;
       }
@@ -1322,11 +2058,12 @@
         fill(s.x, y, s.w, s.h, dim ? "#6a3424" : s.fill);
         fill(s.x, y, s.w, 1, dim ? "#7a4430" : s.edge);
         fill(s.x, y + s.h - 1, s.w, 1, "#a8481e");
-        for (n = 0; n < s.word.length; n++) glyph(s.word[n], s.x + 2 + n * 6, y + 2, dim ? "#a06040" : s.ink);
+        for (n = 0; n < s.word.length; n++) glyph(s.word[n], s.x + 3 + n * 6, y + 2, dim ? "#a06040" : s.ink);
         return;
       }
       var inkc = dim ? "#6a2a50" : s.ink, edge = dim ? "#1f5a66" : s.edge;
-      fill(s.x, y, s.w, s.h, "#1a0c2c");
+      fill(s.x - 1, y - 1, s.w + 2, s.h + 2, "#070c1a");
+      fill(s.x, y, s.w, s.h, "#180b2a");
       fill(s.x, y, s.w, 1, edge);
       fill(s.x, y + s.h - 1, s.w, 1, edge);
       fill(s.x, y, 1, s.h, edge);
@@ -1334,7 +2071,7 @@
       for (n = 0; n < s.word.length; n++) glyph(s.word[n], s.x + 3, y + 3 + n * 8, inkc);
     }
 
-    var BULB = ["#ffd27a", "#ff9fb8", "#9fe8ff", "#b8ffe0"];
+    var BULB = ["#ffd47a", "#ff9fb8", "#9fe8ff", "#b8ffe0"];
     function paintFairy(t) {
       for (var k = 0; k < bulbs.length; k++) {
         var b = bulbs[k];
@@ -1342,7 +2079,7 @@
         if (!b.lamp) continue;
         var on = Math.sin(t * 1.3 + b.p) > -0.45, col = BULB[(b.k >> 3) % BULB.length];
         if (on) {
-          g.globalAlpha = 0.22;
+          g.globalAlpha = 0.24;
           fill(b.x - 2, b.y + 1, 5, 2, col);
           fill(b.x - 1, b.y, 3, 4, col);
           g.globalAlpha = 1;
@@ -1356,14 +2093,14 @@
       if (!m) return;
       for (var k = 0; k < 7; k++) {
         var u = ((t * 0.22 + k / 7) % 1);
-        g.globalAlpha = 0.34 * Math.sin(u * 3.14);
+        g.globalAlpha = 0.36 * Math.sin(u * 3.14);
         fill(m.x + Math.round(Math.sin(u * 7 + k) * 2.2), m.y - 3 - Math.round(u * 17), u > 0.5 ? 2 : 1, 1, "#e6fff6");
       }
       g.globalAlpha = 1;
     }
 
-    // ---- The laptop: code typing itself on the left, a diffusion model
-    //      sampling on the right with its loss going down underneath
+    // ---- Animated Laptop Screen (rendered cleanly into a flat offscreen buffer,
+    //      then perspective-mapped onto the angled 3D laptop lid!)
     var INK = ["#ff8fa3", "#ffd27a", "#8be9c1", "#82c8ff", "#c9a6ff", "#7f9aa8"];
     var CODE = (function () {
       var out = [], rc = opts.seededRandom(45.164, 9.21), n = 0, depth = 0;
@@ -1382,108 +2119,124 @@
     })();
     var CODE_LEN = CODE.reduce(function (n, l) { return n + l.w + 5; }, 0);
 
+    var screenBuf = null, screenOut = null, screenW = 0, screenH = 0;
     function paintScreen(t) {
-      var s = L.screen, k;
-      fill(s.x, s.y, s.w, s.h, "#0b1a20");
-      fill(s.x, s.y, s.w, 4, "#16303a");                       // title bar
-      fill(s.x + 2, s.y + 1, 1, 2, "#ff6b6b");
-      fill(s.x + 4, s.y + 1, 1, 2, "#ffd166");
-      fill(s.x + 6, s.y + 1, 1, 2, "#6fe3a1");
-      fill(s.x + 12, s.y + 1, 14, 3, "#0b1a20");
-      fill(s.x + 14, s.y + 2, 9, 1, "#7f9aa8");
+      var sb = L.screenBox, sq = L.screenQuad, pts = L.screenPts;
+      var sw = Math.max(24, sb.w), sh = Math.max(16, sb.h);
+      if (!screenBuf || screenW !== sw || screenH !== sh) {
+        screenW = sw; screenH = sh;
+        screenBuf = sheet(sw, sh);
+        screenOut = sheet(sb.w + 2, sb.h + 2);
+      }
 
-      var pane = Math.min(30, Math.round(s.w * 0.38));
-      var ex = s.x + 2, ew = s.w - pane - 5, ey = s.y + 6;
-      var rows = Math.floor((s.h - 8) / 3);
+      // Draw crisp 2D UI into screenBuf's Uint32 buffer
+      var s = screenBuf;
+      rect(s, 0, 0, sw, sh, ink("#09161d"));
+      rect(s, 0, 0, sw, 4, ink("#142d38"));
+      rect(s, 2, 1, 1, 2, ink("#ff6b6b"));
+      rect(s, 4, 1, 1, 2, ink("#ffd166"));
+      rect(s, 6, 1, 1, 2, ink("#6fe3a1"));
+      rect(s, 11, 1, Math.min(14, sw - 14), 3, ink("#09161d"));
+      rect(s, 13, 2, Math.min(9, sw - 18), 1, ink("#7f9aa8"));
 
-      // how far the typing has got, in art pixels of text
+      var pane = Math.min(26, Math.round(sw * 0.38));
+      var ex = 2, ew = sw - pane - 5, ey = 6;
+      var rows = Math.floor((sh - 8) / 3);
+
       var typed = (t * 11 + 260) % CODE_LEN, at = 0, row = 0, left = typed;
       while (row < CODE.length - 1 && left > CODE[row].w + 5) { left -= CODE[row].w + 5; row++; }
       var first = Math.max(0, row - rows + 1);
-      for (k = first; k <= row; k++) {
+      for (var k = first; k <= row; k++) {
         var y = ey + (k - first) * 3, ln = CODE[k], limit = k === row ? left : 999;
-        fill(ex, y, 1, 1, "#2f4c58");                          // gutter
+        rect(s, ex, y, 1, 1, ink("#2f4c58"));
         for (var n = 0; n < ln.toks.length; n++) {
           var tk = ln.toks[n], x0 = 3 + ln.pad + tk.x;
           var w = Math.min(tk.w, Math.floor(limit - tk.x), ew - x0);
-          if (w > 0) fill(ex + x0, y, w, 1, tk.c);
+          if (w > 0) rect(s, ex + x0, y, w, 1, ink(tk.c));
         }
         if (k === row && t % 1 < 0.55) {
           at = Math.min(ew - 2, 3 + ln.pad + Math.min(Math.floor(left), ln.w));
-          fill(ex + at, y - 1, 1, 3, "#ffffff");
+          rect(s, ex + at, y - 1, 1, 3, ink("#ffffff"));
         }
       }
 
-      // right pane
-      var rx = s.x + s.w - pane - 1, size = pane - 2, ry = s.y + 6;
-      fill(rx - 2, s.y + 4, 1, s.h - 4, "#16303a");
-      var cycle = t % 14, u = clamp(cycle / 9, 0, 1);          // 9 s to denoise, then admire it
+      // Right pane: denoising diffusion landscape + loss curve
+      var rx = sw - pane - 1, size = pane - 2, ry = 6;
+      rect(s, rx - 2, 4, 1, sh - 4, ink("#142d38"));
+      var cycle = t % 14, u = clamp(cycle / 9, 0, 1);
       var step = Math.floor(u * 24), noise = Math.pow(1 - step / 24, 1.25);
-      var ph = Math.min(size, s.h - 20);
-      sample(rx, ry, size, ph, noise, step);
+      var ph = Math.min(size, sh - 18);
+      if (size > 1 && ph > 1) sampleInto(s, rx, ry, size, ph, noise, step);
 
-      var ly = ry + ph + 2, lh = s.y + s.h - ly - 1;           // loss curve
+      var ly = ry + ph + 2, lh = sh - ly - 1;
       if (lh > 4) {
-        fill(rx, ly, size, lh, "#10252c");
+        rect(s, rx, ly, size, lh, ink("#0e222a"));
         for (k = 0; k < size * u; k++) {
           var v = Math.exp(-k / size * 3.1) + 0.12 * (rnd(k * 1.7 + 5) - 0.5);
-          fill(rx + k, ly + lh - 1 - Math.round(clamp(v, 0, 1) * (lh - 2)), 1, 1, "#6fe3a1");
+          rect(s, rx + k, ly + lh - 1 - Math.round(clamp(v, 0, 1) * (lh - 2)), 1, 1, ink("#6fe3a1"));
         }
       }
+
+      // Perspective-map screenBuf onto the angled 3D laptop lid quad!
+      var ox = sb.x - 1, oy = sb.y - 1;
+      screenOut.px.fill(0);
+      var localPts = pts.map(function (pt) { return [pt[0] - ox, pt[1] - oy]; });
+      var uv = makeUV(sq[0], sq[1], sq[3], function (uu, vv) {
+        var tx = clamp(Math.floor(uu * sw), 0, sw - 1);
+        var ty = clamp(Math.floor(vv * sh), 0, sh - 1);
+        return s.px[ty * sw + tx];
+      });
+      poly(screenOut, localPts, function (lx, ly) { return uv(lx + ox, ly + oy); });
+      flush(screenOut);
+      g.drawImage(screenOut.el, ox, oy);
     }
 
-    //  x0 + noise: a little landscape (hills, a lake) that emerges as the noise goes
-    //  It only changes when the sampler takes a step, so it is kept between frames.
-    var SAMPLE_SKY = [[45, 42, 89], [98, 62, 113], [168, 84, 119], [227, 119, 106], [255, 190, 140]];
-    var sampled = { key: "", art: null };
-    function sample(x, y, w, h, noise, step) {
-      if (w < 1 || h < 1) return;
+    var SAMPLE_SKY = [[38, 36, 78], [92, 58, 108], [166, 80, 110], [224, 116, 106], [248, 178, 128]];
+    var sampled = { key: "", px: null, w: 0, h: 0 };
+    function sampleInto(target, x, y, w, h, noise, step) {
       var key = w + "x" + h + "#" + step;
       if (sampled.key !== key) {
-        sampled.key = key;
-        sampled.art = document.createElement("canvas");
-        sampled.art.width = w;
-        sampled.art.height = h;
-        drawSample(sampled.art.getContext("2d"), w, h, noise, step);
-      }
-      g.drawImage(sampled.art, x, y);
-    }
-    function drawSample(c2d, w, h, noise, step) {
-      var img = c2d.createImageData(w, h), k = 0;
-      for (var j = 0; j < h; j++) {
-        for (var i = 0; i < w; i++) {
-          var v = j / h, c;
-          var ridge = 0.5 - 0.2 * Math.abs(Math.sin(i / w * 4.4 + 0.5));
-          var hill = 0.62 - 0.07 * Math.sin(i / w * 5 + 2);
-          if (v > 0.74) c = (i + j * 3) % 7 === 0 ? [255, 190, 160] : j % 2 ? [40, 70, 110] : [58, 92, 134];
-          else if (v > hill) c = [24, 58, 64];
-          else if (v > ridge) c = [58, 53, 96];
-          else c = SAMPLE_SKY[clamp(Math.floor(v * 8 + bayer(i, j)), 0, 4)];
-          if (noise > 0.02) {
-            var q = rnd(i * 3.1 + j * 57.7 + step * 131.3) * 255;
-            var q2 = rnd(i * 5.3 + j * 31.1 + step * 77.9) * 255;
-            c = [c[0] + (q - c[0]) * noise, c[1] + (q2 - c[1]) * noise, c[2] + (255 - (q + q2) / 2 - c[2]) * noise];
+        sampled.key = key; sampled.w = w; sampled.h = h;
+        sampled.px = new Uint32Array(w * h);
+        for (var j = 0; j < h; j++) {
+          for (var i = 0; i < w; i++) {
+            var v = j / h, c;
+            var ridge = 0.5 - 0.2 * Math.abs(Math.sin(i / w * 4.4 + 0.5));
+            var hill = 0.62 - 0.07 * Math.sin(i / w * 5 + 2);
+            if (v > 0.74) c = (i + j * 3) % 7 === 0 ? [255, 190, 160] : j % 2 ? [36, 66, 108] : [54, 88, 132];
+            else if (v > hill) c = [20, 52, 60];
+            else if (v > ridge) c = [54, 48, 92];
+            else c = SAMPLE_SKY[clamp(Math.floor(v * 8 + bayer(i, j)), 0, 4)];
+            if (noise > 0.02) {
+              var q = rnd(i * 3.1 + j * 57.7 + step * 131.3) * 255;
+              var q2 = rnd(i * 5.3 + j * 31.1 + step * 77.9) * 255;
+              c = [c[0] + (q - c[0]) * noise, c[1] + (q2 - c[1]) * noise, c[2] + (255 - (q + q2) / 2 - c[2]) * noise];
+            }
+            sampled.px[j * w + i] = ((255 << 24) | ((c[2] & 255) << 16) | ((c[1] & 255) << 8) | (c[0] & 255)) >>> 0;
           }
-          img.data[k++] = c[0]; img.data[k++] = c[1]; img.data[k++] = c[2]; img.data[k++] = 255;
         }
       }
-      c2d.putImageData(img, 0, 0);
+      for (var jj = 0; jj < h; jj++) {
+        var ty = y + jj;
+        if (ty < 0 || ty >= target.h) continue;
+        for (var ii = 0; ii < w; ii++) {
+          var tx = x + ii;
+          if (tx >= 0 && tx < target.w) target.px[ty * target.w + tx] = sampled.px[jj * w + ii];
+        }
+      }
     }
 
     // =======================================================================
     //  8. Lifecycle
     // =======================================================================
     var raf = 0, t0 = null, last = -1;
-    //  With motion turned down there is one still frame, so start it where the
-    //  sampler has finished its picture instead of on pure noise.
     var elapsed = opts.reduceMotion ? 10 : 0;
-    var FPS = 12;                     // pixel art wants a low frame rate, and so do batteries
+    var FPS = 12;
 
     function resize() {
       var vw = wrap.clientWidth, vh = wrap.clientHeight;
       if (!vw || !vh) return;
       var dpr = window.devicePixelRatio || 1;
-      //  Art pixels per CSS pixel, then snapped to whole device pixels
       var want = Math.min(vh / 225, vw / 128);
       var size = Math.max(1, Math.round(want * dpr));
       var key = vw + "x" + vh + "@" + size;
@@ -1500,7 +2253,6 @@
       relight();
     }
 
-    //  The lamp: repaint the room, leave the city alone
     function relight() {
       if (!L) return;
       dark = opts.isDark();
@@ -1527,7 +2279,7 @@
           if (raf) cancelAnimationFrame(raf);
           raf = 0;
         } else if (!raf) {
-          t0 = null;                  // resume where we paused, no jump
+          t0 = null;
           raf = requestAnimationFrame(frame);
         }
       });

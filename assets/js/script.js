@@ -1,6 +1,6 @@
 // Vanilla JS (no jQuery) for the portfolio. room.js is bundled ahead of this file.
 // Handles: light/dark toggle, hero role rotator, starting the backdrop and
-// its veil, scroll reveal, About handwriting jitter, and the post-it wool threads.
+// its veil, scroll reveal, and the post-it wool threads.
 (function () {
   "use strict";
   var root = document.documentElement;
@@ -8,10 +8,9 @@
   var syncRoom = null;   // assigned by the backdrop below, if there is one
 
   // ---- Shared helpers -----------------------------------------------------
-  //  Deterministic pseudo-random: a sine hash, so the city, the
-  //  handwriting jitter and the yarn all look the same on every redraw instead
-  //  of reshuffling each time the theme flips. Each caller takes its own salt
-  //  so the three streams do not correlate.
+  //  Deterministic pseudo-random: a sine hash, so the city and the yarn look
+  //  the same on every redraw instead of reshuffling each time the theme flips.
+  //  Each caller takes its own salt so the streams do not correlate.
   function seededRandom(mul, add) {
     return function (n) {
       var x = Math.sin(n * mul + add) * 43758.5453;
@@ -139,43 +138,6 @@
     document.querySelectorAll(".reveal").forEach(function (el) { io.observe(el); });
   } else {
     document.querySelectorAll(".reveal").forEach(function (el) { el.classList.add("is-in"); });
-  }
-
-  // ---- Handwriting imperfections: jitter each word of the About text -------
-  var rndHand = seededRandom(97.13, 4.7);
-
-  function humanizeHandwriting(root) {
-    if (!root || root.dataset.hw === "1") return;
-    root.dataset.hw = "1";
-    var i = 0;
-    (function walk(node) {
-      Array.prototype.slice.call(node.childNodes).forEach(function (ch) {
-        if (ch.nodeType === 3 && ch.textContent.trim()) {
-          var parts = ch.textContent.split(/(\s+)/);
-          var frag = document.createDocumentFragment();
-          parts.forEach(function (w) {
-            if (w === "" || /^\s+$/.test(w)) { frag.appendChild(document.createTextNode(w)); return; }
-            i++;
-            var r1 = rndHand(i), r2 = rndHand(i + 0.31), r3 = rndHand(i + 0.62), r4 = rndHand(i + 0.93);
-            var s = document.createElement("span");
-            s.className = "hw";
-            s.textContent = w;
-            s.style.transform = "rotate(" + ((r1 - 0.5) * 5.5).toFixed(2) + "deg) translateY(" + ((r2 - 0.5) * 5).toFixed(1) + "px)";
-            s.style.letterSpacing = ((r3 - 0.5) * 1.4).toFixed(2) + "px";
-            s.style.fontWeight = r4 > 0.72 ? "600" : (r4 < 0.28 ? "400" : "500");
-            frag.appendChild(s);
-          });
-          node.replaceChild(frag, ch);
-        } else if (ch.nodeType === 1 && ch.tagName !== "SPAN") {
-          walk(ch); // recurse into inline elements (e.g. the contact link)
-        }
-      });
-    })(root);
-  }
-  var aboutLead = document.querySelector(".about__lead");
-  if (aboutLead) {
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { humanizeHandwriting(aboutLead); });
-    else humanizeHandwriting(aboutLead);
   }
 
   // ---- Post-it wool threads ------------------------------------------------
