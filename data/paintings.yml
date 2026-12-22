@@ -1,0 +1,215 @@
+# =============================================================================
+#  ARTWORKS CATALOGUE — Michele De Vita
+# =============================================================================
+#  How to update a painting for sale:
+#    - status:     "available" | "sold" | "reserved" | "archive"
+#    - price:      e.g. "€280" (leave empty "" to display "Price on request")
+#    - dimensions: e.g. "60 × 80 cm" (leave empty "" to hide size until set)
+#    - support:    e.g. "Canvas", "Wood panel", "Archival paper" (optional)
+#    - hero:       true on the single painting displayed in the page hero
+#    - note:       Optional short curator/artist note shown in the viewing room
+#    - views:      Optional extra photos (e.g. the canvas in the studio), shown
+#                  as thumbnails in the viewing room
+#    - shape:      "round" for circular canvases (image is displayed as a circle)
+#
+#  Images live in assets/images/paintings/ (kept apart from assets/images/art/,
+#  which pull_reddit_pictures.py wipes and renumbers on every run).
+#  The previous full catalogue is kept in data/paintings_archive.yml.
+# =============================================================================
+
+studio:
+  artist: "Michele De Vita"
+  location: "Erlangen, Germany"
+  eyebrow: "Original Works · Fine Art Studio"
+  # Page headline; text between *asterisks* is shown in red italics.
+  headline: "Atmospheric Worlds in *Oil and Acrylics*"
+  intro: "Unique original paintings exploring the human condition, between the serene and the sublime. Every piece is painted by hand, signed, and shipped worldwide."
+  email: "mik3dev@gmail.com"
+  # "The Studio" section: title, quote (quotation marks are added for you) and text
+  statement_title: "Between Science and the Sublime"
+  statement_quote: "Art serves as a mirror to our inner lives, giving shape to the quiet, the solitary, and the sublime."
+  statement_body: |
+    During day I explore AI safety and uncertainty as a PhD candidate at FAU Erlangen-Nuremberg; During night I explore human consciouness through my paintings. My painting are mostly landscape paintings, with recent exploration of the human figure.
+
+    Each piece is conceived as a single original work, never mass-reproduced, in oils or acrylicss. Whether quiet or unsettling, my goal is to create spaces a viewer can return to and discover something new each time.
+
+  # Photos under the artist statement ("The Studio"). Shown in this order, in rows of equal height.
+  # Other people's faces are blurred in the image files themselves.
+  artist_photos:
+    - image: "images/paintings/studio-space-series.jpg"
+      caption: "The space series"
+      alt: "A stack of space paintings leaning against the studio wall"
+    - image: "images/artist/studio-selfie.jpg"
+      caption: "In the studio"
+      alt: "Michele De Vita in the studio, in front of his space paintings"
+    - image: "images/artist/plein-air.jpg"
+      caption: "Painting outdoors"
+      alt: "Michele De Vita next to his easel outdoors, with a painting in progress"
+    - image: "images/artist/barcelona.jpg"
+      caption: "Traveler painter: Barcelona"
+      alt: "Michele De Vita painting at an easel at night in front of the Sagrada Família, Barcelona"
+    - image: "images/artist/with-friends.jpg"
+      caption: "Organizing painting sessions for students"
+      alt: "Michele De Vita at a painting session he organized for students, holding up paintings with participants"
+    - image: "images/artist/group-exhibition.jpg"
+      caption: "With fellow artists"
+      alt: "Group photo with fellow artists and paintings on display; Michele De Vita kneeling in front"
+
+works:
+  # https://www.instagram.com/p/Dg2LX9Yo8Yv/ (12 Dec 2026, #acrylicpainting)
+  - id: "01"
+    image: "images/paintings/nocturne-meditation-v2.jpg"
+    views:
+      - "images/paintings/nocturne-meditation-v2-view-1.jpg"
+      - "images/paintings/nocturne-meditation-v2-view-2.jpg"
+      - "images/paintings/nocturne-meditation-v2-view-3.jpg"
+    title: "Nocturne Meditation v2"
+    year: 2026
+    medium: "Acrylic"
+    category: "acrylic"
+    dimensions: ""
+    price: ""
+    status: "available"
+    note: ""
+
+  # TODO: real title and medium (sent via WhatsApp, Dec 2026)
+  - id: "02"
+    image: "images/paintings/sunset-over-the-sea.jpg"
+    views:
+      - "images/paintings/sunset-over-the-sea-view-1.jpg"
+      - "images/paintings/sunset-over-the-sea-view-2.jpg"
+      - "images/paintings/sunset-over-the-sea-view-3.jpg"
+    title: "Untitled (Sunset over the Sea)"
+    year: 2026
+    medium: "Oil"
+    category: "oil"
+    dimensions: ""
+    price: ""
+    status: "available"
+    note: ""
+
+  # Round canvas, photographed in the studio Dec 2026
+  - id: "03"
+    image: "images/paintings/the-true-colors-of-the-moon.jpg"
+    shape: "round"
+    views:
+      - "images/paintings/the-true-colors-of-the-moon-view-1.jpg"
+      - "images/paintings/the-true-colors-of-the-moon-view-2.jpg"
+      - "images/paintings/the-true-colors-of-the-moon-view-3.jpg"
+    title: "The true colors of the moon"
+    year: 2026
+    medium: "Oil"
+    category: "oil"
+    dimensions: ""
+    price: ""
+    status: "available"
+    note: ""
+
+  # Photographed in the studio Dec 2026
+  - id: "04"
+    image: "images/paintings/fly-to-the-moon.jpg"
+    title: "Fly to the moon"
+    year: 2026
+    medium: "Oil"
+    category: "oil"
+    dimensions: ""
+    price: ""
+    status: "available"
+    note: ""
+
+  # https://www.instagram.com/p/DglY6H9ALg_/ (5 Dec 2026, #acrylicpainting)
+  - id: "05"
+    image: "images/paintings/to-a-far-away-planet.jpg"
+    title: "To a far away planet"
+    year: 2026
+    medium: "Acrylic"
+    category: "acrylic"
+    dimensions: ""
+    price: ""
+    status: "available"
+    note: ""
+
+  # https://www.reddit.com/r/Art/comments/1xy5b5f/oh_comet_my_guiding_light_mikedev_oil_2026/
+  - id: "06"
+    image: "images/paintings/oh-comet-my-guiding-light.jpg"
+    title: "Oh comet, my guiding light"
+    year: 2026
+    medium: "Oil"
+    category: "oil"
+    dimensions: ""
+    price: ""
+    status: "available"
+    note: ""
+
+  # https://www.reddit.com/r/Art/comments/1wtn5f5/free_will_mikedev_oil_2026/
+  - id: "07"
+    image: "images/paintings/free-will.jpg"
+    title: "Free Will"
+    year: 2026
+    medium: "Oil"
+    category: "oil"
+    dimensions: ""
+    price: ""
+    status: "available"
+    note: ""
+
+  # https://www.reddit.com/r/darksouls3/comments/1uiq733/oc_oil_painting_of_the_ringed_city_post_timeskip/
+  - id: "08"
+    image: "images/paintings/the-ringed-city.jpg"
+    title: "The Ringed City, post timeskip"
+    year: 2026
+    medium: "Oil"
+    category: "oil"
+    dimensions: ""
+    price: ""
+    status: "available"
+    note: "A tribute to the Ringed City from Dark Souls III."
+
+  # https://www.reddit.com/r/Art/comments/1tgz4v2/que_sera_sera_mikedev_oil_2026_oc/
+  - id: "09"
+    image: "images/paintings/que-sera-sera.jpg"
+    title: "Que sera sera"
+    year: 2026
+    medium: "Oil"
+    category: "oil"
+    dimensions: ""
+    price: ""
+    status: "available"
+    hero: true
+    note: ""
+
+  # https://www.reddit.com/r/Art/comments/1tcxkzz/a_comet_must_move_forward_mikedev_oil_2026/
+  - id: "10"
+    image: "images/paintings/a-comet-must-move-forward.jpg"
+    title: "A comet must move forward"
+    year: 2026
+    medium: "Oil"
+    category: "oil"
+    dimensions: ""
+    price: ""
+    status: "available"
+    note: ""
+
+  # https://www.reddit.com/r/painting/comments/1szz0fx/red_desert/
+  - id: "11"
+    image: "images/paintings/red-desert.jpg"
+    title: "Red Desert"
+    year: 2026
+    medium: "Oil"
+    category: "oil"
+    dimensions: ""
+    price: ""
+    status: "available"
+    note: ""
+
+  # https://www.instagram.com/p/DXAxNtxiKHp/ (12 Apr 2026)
+  - id: "12"
+    image: "images/paintings/moon.jpg"
+    title: "Moon"
+    year: 2026
+    medium: "Oil"
+    category: "oil"
+    dimensions: ""
+    price: ""
+    status: "available"
+    note: "Inspired by Artemis II: the Moon, with the Earth as a thin crescent on the right."

@@ -295,6 +295,10 @@
     return out;
   }
   var KB = { near: packAll(BLOCKS.near), mid: packAll(BLOCKS.mid), far: packAll(BLOCKS.far) };
+  var DAY_SKY = [
+    "#4288bf", "#559dce", "#6db1dc", "#89c5e5", "#9dd4eb",
+    "#b2e0ef", "#c5e7ee", "#d9ece7", "#f4edd3", "#ffe4ae", "#ffd199"
+  ].map(function (c) { return ink(c); });
   var KSKY = SKY.map(function (c) { return ink(c); });
 
   // =========================================================================
@@ -590,7 +594,7 @@
     // =======================================================================
     var SUN_DIR = vnorm([-0.78, -0.22, -0.58]); // warm dusk glow from left-horizon
 
-    function bakeCity() {
+    function bakeExterior() {
       seed = 4;
       blinks = []; beacons = []; stars = []; signs = [];
       skyArt = sheet(W, H);
@@ -600,9 +604,8 @@
       porchArt = sheet(W, H);
 
       sky(skyArt);
-      var blocks = streets();
-      blocks.sort(function (a, b) { return b.cz - a.cz; }); // painter's order: far to near
-      blocks.forEach(drawBlock);
+      seed = 12000; // Keep the landscape fixed when daylight hides the stars.
+      coast(farArt, midArt);
       track(midArt);
       if (L.wide) tree(nearArt);
       porch(porchArt);
@@ -611,21 +614,34 @@
 
     // ---- Sky: smooth flat bands with crisp 2px dither transitions (sample.png style)
     function sky(s) {
-      var y0 = L.glass.y0 - 4, y1 = cam.cy + 14, n = KSKY.length - 1, x, y;
+      var palette = dark ? KSKY : DAY_SKY;
+      var y0 = L.glass.y0 - 4, y1 = seaLevel(), n = palette.length - 1, x, y;
       for (y = 0; y < s.h; y++) {
         var k = clamp((y - y0) / (y1 - y0), 0, 1) * n, step = Math.floor(k);
         var seam = clamp((k - step - 0.82) / 0.18, 0, 1);
-        for (x = 0; x < s.w; x++) s.px[y * s.w + x] = KSKY[Math.min(n, step + (seam > bayer(x, y) ? 1 : 0))];
+        for (x = 0; x < s.w; x++) s.px[y * s.w + x] = palette[Math.min(n, step + (seam > bayer(x, y) ? 1 : 0))];
+      }
+      // Broken banks of violet clouds with a peach lower rim.
+      for (var bank = 0; bank < 6; bank++) {
+        var left = L.glass.x0 + (L.glass.x1 - L.glass.x0) * (bank - 0.3) / 6;
+        var base = y0 + (y1 - y0) * (0.32 + hash(bank, 5, 2) * 0.23);
+        for (var part = 0; part < 6; part++) {
+          var height = 1 + Math.round(hash(bank, part, 3) * 4);
+          var start = left + part * 6;
+          rect(s, start, base - height, 9, height, palette[3]);
+          rect(s, start, base, 3 + height, 1, palette[7]);
+        }
       }
       // Subtle horizontal cloud wisps in next band's colour
       for (var c = 0; c < Math.round(W / 24); c++) {
         var u = 0.28 + r() * 0.62, cy = Math.round(y0 + u * (y1 - y0) * 0.92);
-        var col = KSKY[Math.min(n, Math.round(u * n) + 1)], cx = between(-20, W), len = between(16, 48);
+        var col = palette[Math.min(n, Math.round(u * n) + 1)], cx = between(-20, W), len = between(16, 48);
         rect(s, cx, cy, len, 1, col);
         if (r() > 0.45) rect(s, cx + between(4, 10), cy + 1, len - between(8, 16), 1, col);
       }
       var gw = L.glass.x1 - L.glass.x0, gh = cam.cy - L.glass.y0;
-      moon(s, L.glass.x0 + gw * (L.wide ? 0.83 : 0.42), L.glass.y0 + gh * (L.wide ? 0.18 : 0.24));
+      drawSunOrMoon(s, L.glass.x0 + gw * (L.wide ? 0.83 : 0.42), L.glass.y0 + gh * (L.wide ? 0.18 : 0.24));
+      if (!dark) return;
       for (var i = 0; i < Math.round(gw * gh / 650); i++) {
         var st = {
           x: Math.floor(L.glass.x0 + r() * gw),
@@ -637,8 +653,9 @@
       }
     }
 
-    function moon(s, x, y) {
-      var R = L.wide ? 5.2 : 4.6, halo = ink(CITY.halo), lit = ink(CITY.moon[0]), edge = ink(CITY.moon[1]);
+    function drawSunOrMoon(s, x, y) {
+      var R = L.wide ? 6 : 4.6, halo = ink(dark ? CITY.halo : "#ffe4a0");
+      var lit = ink(dark ? CITY.moon[0] : "#fffbd5"), edge = ink(dark ? CITY.moon[1] : "#ffca60");
       for (var j = -10; j <= 10; j++) {
         for (var i = -10; i <= 10; i++) {
           var d = Math.sqrt(i * i + j * j);
@@ -647,8 +664,8 @@
       }
       for (j = -6; j <= 6; j++) {
         for (i = -6; i <= 6; i++) {
-          var a = i * i + j * j, b = (i - 2.3) * (i - 2.3) + (j + 1.1) * (j + 1.1);
-          if (a <= R * R && b > (R - 0.5) * (R - 0.5)) {
+          var a = i * i + j * j, b = (i - 2.9) * (i - 2.9) + (j + 1.1) * (j + 1.1);
+          if (a <= R * R && (!dark || b > (R - 0.5) * (R - 0.5))) {
             dot(s, x + i, y + j, a > (R - 1.1) * (R - 1.1) ? edge : lit);
           }
         }
@@ -906,8 +923,55 @@
       signs.push({ word: "CAFE", x: x, y: y, w: w, h: h, across: true, ink: "#fff4d0", edge: "#ffca7a", fill: "#eb7e38" });
     }
 
+    function seaLevel() {
+      return Math.round(cam.cy - (cam.cy - L.glass.y0) * 0.28);
+    }
+
+    function coast(sea, land) {
+      var horizon = seaLevel(), rail = pr(0, RAIL.y, RAIL.z)[1];
+      var gl = L.glass, width = gl.x1 - gl.x0;
+      var reflection = gl.x0 + width * (L.wide ? 0.83 : 0.42);
+      var water = (dark
+        ? ["#ee9194", "#bc789b", "#866fa0", "#526598", "#37628b", "#244e73"]
+        : ["#a9e3ed", "#80d9e8", "#55c8de", "#379fc6", "#287da9", "#235a87"]).map(function (c) { return ink(c); });
+      var glow = ink(dark ? "#ffdbac" : "#fffdda"), foam = ink(dark ? "#ffa899" : "#d0f9ff");
+      var x, y;
+      for (y = horizon; y < sea.h; y++) {
+        var depth = clamp((y - horizon) / (rail - horizon), 0, 1);
+        var band = Math.floor(depth * (water.length - 1));
+        rect(sea, 0, y, W, 1, water[band]);
+        for (x = 0; x < W; x += between(4, 15)) {
+          rect(sea, x, y, between(1, 7), 1, water[Math.max(0, band - 1)]);
+        }
+        var spread = 3 + depth * 12;
+        rect(sea, reflection - spread * r(), y, spread * between(0.3, 1.2), 1, r() < 0.5 ? glow : foam);
+      }
+
+      // Distant headlands frame the open water beneath the moon.
+      var cape = ink("#745581"), forest = ink("#234859"), meadow = ink("#558765");
+      var grass = ink("#a9b866"), shade = ink("#183447"), gold = ink("#ffd281");
+      for (x = 0; x < W; x++) {
+        var u = (x - reflection) / width;
+        var ridge = Math.round(12 * Math.min(1, Math.abs(u) * 7) + 2 * Math.sin(x / 6) + Math.sin(x / 2));
+        if (ridge > 4) rect(sea, x, horizon + 5 - ridge, 1, ridge - 3, cape);
+        var hill = Math.round(rail - 7 + 7 * Math.cos(u * 33) + 2 * Math.sin(x / 9));
+        var field = Math.round(rail + 4 + 4 * Math.sin(x / 14));
+        rect(land, x, hill - r() * 2, 1, land.h, forest);
+        rect(land, x, hill + 2, 1, land.h, meadow);
+        rect(land, x, hill + 2, 1, between(1, 3), grass);
+        rect(land, x, field, 1, land.h, shade);
+        if (r() < 0.28) dot(land, x, hill + 3, gold);
+        // Slender cypresses along the ridge.
+        if (r() < 0.055) {
+          var h = Math.round(between(5, 12));
+          rect(land, x - 1, hill - h + 3, 3, h - 2, forest);
+          rect(land, x, hill - h, 1, h, forest);
+        }
+      }
+    }
+
     //  Elevated concrete train viaduct with outlined piers & sunlit top edge
-    var RAIL = { z: 58, y: STREET - 17.5 };
+    var RAIL = { z: 58, y: 1.3 };
     function track(s) {
       var a = pr(-200, RAIL.y, RAIL.z), deck = Math.max(3, Math.round(px(RAIL.z) * 0.85));
       var inkc = KB.mid.ink;
@@ -1055,6 +1119,10 @@
       shell(s);
       windowWall(s);
       fairyLights();
+      if (L.wide) {
+        ivy(s, L.glass.x0, 1);
+        ivy(s, L.glass.x1, -1);
+      }
 
       if (L.wide) {
         leftWallFrame(s);
@@ -1214,6 +1282,28 @@
         },
         bottom: K.wood[0], top: K.wood[2]
       }, K.ink, K.ink);
+    }
+
+    // Trailing ivy at the jambs. Keep the centre clear for the skyline.
+    function ivy(s, edge, dir) {
+      var shade = ink("#123442"), leaf = ink(dark ? "#28716b" : "#378273");
+      var rim = ink(dark ? "#66b79a" : "#9ed68d");
+      for (var j = 0; j < 3; j++) {
+        var x = Math.round(edge + dir * (2 + 6 * j));
+        var y = Math.round(L.glass.y0) - 3;
+        var length = (3 - j) * 10 + (dir > 0 ? 6 : 0);
+        for (var i = 0; i < length; i++) {
+          dot(s, x, y + i, shade);
+          if (i % 5 !== 0) continue;
+          var side = (i % 10 ? -1 : 1) * dir;
+          var tip = x + side * 3;
+          rect(s, tip - 2, y + i, 5, 4, shade);
+          rect(s, tip - 1, y + i + 1, 3, 3, leaf);
+          rect(s, tip - 1, y + i, 2, 1, rim);
+          dot(s, tip + side, y + i + 4, leaf);
+          x += side;
+        }
+      }
     }
 
     //  Fairy lights slung in 3D catenary arcs under the window header
@@ -1795,9 +1885,9 @@
     function bulbOn(s) {
       var m = L.head, n = L.headAxis;
       // Glowing mouth + subtle stepped light rim
-      oval(s, m[0], m[1], n[2] - 1, n[2] * 0.44 - 0.8, ink("#ffffff"), n[0], n[1]);
+      oval(s, m[0], m[1], n[2] - 1, n[2] * 0.44 - 0.8, ink("#fff5cb"), n[0], n[1]);
       oval(s, m[0], m[1] + 2, n[2] + 3, n[2] * 0.44 + 3, function (x, y) {
-        return (s.px[y * s.w + x] >>> 24) === 255 && ((x + y) & 1) ? ink("#d4fff2") : 0;
+        return (s.px[y * s.w + x] >>> 24) === 255 && ((x + y) & 1) ? ink("#ffda95") : s.px[y * s.w + x];
       }, n[0], n[1]);
     }
 
@@ -1933,7 +2023,7 @@
                 var edgeSoft = clamp((coneR - perp) / (8 * k), 0, 1);
                 var fall = (1 - along / (175 * k) * 0.65) * edgeSoft;
                 var q2 = Math.floor(fall * 3 + (bayer(x, y) - 0.5) * 0.28) / 3;
-                if (q2 > 0) { boost = q2 * 0.62; cr = 236; cg = 255; cb = 238; }
+                if (q2 > 0) { boost = q2 * 0.62; cr = 255; cg = 187; cb = 92; }
               }
             }
           }
@@ -1976,6 +2066,20 @@
       paintFairy(t);
       paintScreen(t);
       paintSteam(t);
+      if (!dark) {
+        // Amber light around the bulb, in concentric pixel steps.
+        var radius = Math.round(L.headAxis[2]);
+        g.save();
+        g.globalCompositeOperation = "screen";
+        g.globalAlpha = 0.075;
+        for (var r = radius * 2; r >= radius; r -= 3) {
+          for (var y = -r; y <= r; y++) {
+            var half = Math.round(Math.sqrt(r * r - y * y));
+            fill(L.head[0] - half, L.head[1] + y, half * 2 + 1, 1, "#ff9d45");
+          }
+        }
+        g.restore();
+      }
     }
 
     function paintSky(t) {
@@ -2079,12 +2183,15 @@
         if (!b.lamp) continue;
         var on = Math.sin(t * 1.3 + b.p) > -0.45, col = BULB[(b.k >> 3) % BULB.length];
         if (on) {
-          g.globalAlpha = 0.24;
+          g.globalAlpha = 0.09;
+          fill(b.x - 3, b.y, 7, 4, col);
+          fill(b.x - 2, b.y - 1, 5, 6, col);
+          g.globalAlpha = 0.32;
           fill(b.x - 2, b.y + 1, 5, 2, col);
           fill(b.x - 1, b.y, 3, 4, col);
           g.globalAlpha = 1;
         }
-        fill(b.x, b.y + 1, 1, 2, on ? col : "#4a6a70");
+        fill(b.x, b.y + 1, 1, 2, on ? "#fff6cf" : col);
       }
     }
 
@@ -2163,7 +2270,7 @@
       // Right pane: denoising diffusion landscape + loss curve
       var rx = sw - pane - 1, size = pane - 2, ry = 6;
       rect(s, rx - 2, 4, 1, sh - 4, ink("#142d38"));
-      var cycle = t % 14, u = clamp(cycle / 9, 0, 1);
+      var cycle = (t + 9) % 14, u = clamp(cycle / 9, 0, 1);
       var step = Math.floor(u * 24), noise = Math.pow(1 - step / 24, 1.25);
       var ph = Math.min(size, sh - 18);
       if (size > 1 && ph > 1) sampleInto(s, rx, ry, size, ph, noise, step);
@@ -2230,7 +2337,7 @@
     //  8. Lifecycle
     // =======================================================================
     var raf = 0, t0 = null, last = -1;
-    var elapsed = opts.reduceMotion ? 10 : 0;
+    var elapsed = opts.reduceMotion ? 8 : 7.5;
     var FPS = 12;
 
     function resize() {
@@ -2249,13 +2356,13 @@
       canvas.style.width = (W * size / dpr) + "px";
       canvas.style.height = (H * size / dpr) + "px";
       L = layout();
-      bakeCity();
       relight();
     }
 
     function relight() {
       if (!L) return;
       dark = opts.isDark();
+      bakeExterior();
       P = dark ? LAMP_OFF : LAMP_ON;
       K = packAll(P);
       bakeRoom();

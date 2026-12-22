@@ -1,14 +1,531 @@
-{{ define "main" }}
-{{ partialCached "menu.html" . }}
-<main class="under-menu">
-  <div class="container">
-    <h1 class="section-title">{{ .Params.heading | default .Title }}</h1>
+{{- $data := .Site.Data.paintings -}}
+{{- $studio := $data.studio -}}
+{{- $works := $data.works -}}
+
+{{- /* Compute dynamic counts and find the hero work */ -}}
+{{- $heroWork := index $works 0 -}}
+{{- $countOil := 0 -}}
+{{- $countAcrylic := 0 -}}
+{{- $countGouache := 0 -}}
+{{- $countMixed := 0 -}}
+{{- $yearsList := slice -}}
+
+{{- range $works -}}
+  {{- if .hero -}}{{ $heroWork = . }}{{- end -}}
+  {{- if eq .category "oil" -}}{{ $countOil = add $countOil 1 }}{{- end -}}
+  {{- if eq .category "acrylic" -}}{{ $countAcrylic = add $countAcrylic 1 }}{{- end -}}
+  {{- if eq .category "gouache" -}}{{ $countGouache = add $countGouache 1 }}{{- end -}}
+  {{- if eq .category "mixed" -}}{{ $countMixed = add $countMixed 1 }}{{- end -}}
+  {{- $yrStr := printf "%v" .year -}}
+  {{- if not (in $yearsList $yrStr) -}}{{ $yearsList = $yearsList | append $yrStr }}{{- end -}}
+{{- end -}}
+{{- $yearsSorted := sort $yearsList "value" "desc" -}}
+
+{{- $heroImgRes := resources.Get $heroWork.image -}}
+{{- $heroDisplay := "" -}}
+{{- $heroFull := "" -}}
+{{- if $heroImgRes -}}
+  {{- $heroDisplay = ($heroImgRes.Fit "1400x1200 q85").RelPermalink -}}
+  {{- $heroFull = ($heroImgRes.Fit "1800x1600 q86").RelPermalink -}}
+{{- end -}}
+
+{{- $galleryCSS := resources.Get "css/gallery.scss" | css.Sass | css.PostCSS | minify | fingerprint -}}
+{{- $galleryJS := resources.Get "js/gallery.js" | minify | fingerprint -}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{{ .Title }} · {{ $studio.artist }}</title>
+  <meta name="description" content="{{ .Params.description | default $studio.intro }}" />
+  <meta name="author" content="{{ $studio.artist }}" />
+  <meta property="og:title" content="{{ .Title }} · {{ $studio.artist }}" />
+  <meta property="og:description" content="{{ .Params.description | default $studio.intro }}" />
+  <meta property="og:type" content="website" />
+  {{- if $heroDisplay }}
+  <meta property="og:image" content="{{ $heroDisplay | absURL }}" />
+  {{- end }}
+
+  <meta name="theme-color" content="#f6f4ef" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#111110" media="(prefers-color-scheme: dark)" />
+
+  <script>
+    (function () {
+      document.documentElement.classList.add("js");
+      try {
+        var t = localStorage.getItem("theme");
+        if (!t) t = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        document.documentElement.dataset.theme = t;
+      } catch (e) {}
+    })();
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=Inter:wght@400;500;600&family=Space+Mono:wght@400;700&display=swap"
+  />
+  <link rel="stylesheet" href="{{ $galleryCSS.RelPermalink }}" integrity="{{ $galleryCSS.Data.Integrity }}" />
+</head>
+<body>
+
+  <!-- ============================ TOP NAVIGATION ============================ -->
+  <header class="gal-nav">
+    <div class="gal-container gal-nav__inner">
+      <div class="gal-nav__left">
+        <a class="gal-nav__back" href="{{ "/" | relURL }}" aria-label="Back to main portfolio">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m0 0 6-6m-6 6 6 6"/></svg>
+          <span>Portfolio</span>
+        </a>
+        <a class="gal-nav__brand" href="#top">
+          <strong>{{ $studio.artist }}</strong>
+          <span>Fine Art Studio</span>
+        </a>
+      </div>
+
+      <nav class="gal-nav__links" aria-label="Gallery sections">
+        <a href="#catalogue">Catalogue</a>
+        <a href="#collector-info">Collecting</a>
+        <a href="#statement">Artist</a>
+      </nav>
+
+      <div class="gal-nav__right">
+        <button type="button" class="gal-theme-btn" data-theme-toggle aria-label="Switch gallery lighting">
+          <svg class="icon-light" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm0 2a5.5 5.5 0 1 1 0-11 5.5 5.5 0 0 1 0 11ZM11 1h2v3h-2V1Zm0 19h2v3h-2v-3ZM3.5 4.9l1.4-1.4 2.1 2.1-1.4 1.4L3.5 4.9Zm13.5 13.5 1.4-1.4 2.1 2.1-1.4 1.4-2.1-2.1ZM19.1 3.5l1.4 1.4-2.1 2.1-1.4-1.4 2.1-2.1ZM5.6 17l1.4 1.4-2.1 2.1-1.4-1.4L5.6 17ZM1 11h3v2H1v-2Zm19 0h3v2h-3v-2Z"/></svg>
+          <svg class="icon-dark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.5 5.5 0 0 1-7.54-7.54c-.44-.06-.9-.1-1.36-.1Z"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+
+    <!-- ============================ EDITORIAL HERO ============================ -->
+    <section class="gal-hero">
+      <div class="gal-container gal-hero__grid">
+        <div>
+          <p class="gal-mono gal-hero__eyebrow">{{ $studio.eyebrow }}</p>
+          <h1 class="gal-hero__title">
+            {{ $studio.headline | markdownify }}
+          </h1>
+          <p class="gal-hero__lead">{{ $studio.intro }}</p>
+
+          <div class="gal-hero__actions">
+            <a class="gal-btn gal-btn--primary" href="#catalogue">
+              <span>Explore Catalogue</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m0 0-6-6m6 6 6-6"/></svg>
+            </a>
+            <a class="gal-btn gal-btn--ghost" href="mailto:{{ $studio.email }}?subject={{ "Original Painting Inquiry" | urlquery }}">
+              <span>Inquire Directly</span>
+            </a>
+          </div>
+
+          <dl class="gal-hero__facts">
+            <div>
+              <dt>{{ len $works }}</dt>
+              <dd>Original Works</dd>
+            </div>
+            <div>
+              <dt>1 of 1</dt>
+              <dd>Signed Originals</dd>
+            </div>
+            <div>
+              <dt>Global</dt>
+              <dd>Tracked Shipping</dd>
+            </div>
+          </dl>
+        </div>
+
+        {{- if $heroDisplay }}
+        <figure class="gal-hero__showcase">
+          <div class="gal-hero__frame" role="button" tabindex="0" data-open-work="{{ $heroWork.id }}" aria-label="Inspect featured painting {{ $heroWork.title }}">
+            <img
+              src="{{ $heroDisplay }}"
+              alt="{{ $heroWork.title }}, {{ $heroWork.medium }}, {{ $heroWork.year }} by {{ $studio.artist }}"
+              {{- if eq $heroWork.shape "round" }} class="is-round"{{ end }}
+              fetchpriority="high"
+            />
+            <span class="gal-hero__inspect">View in Room &amp; Details</span>
+          </div>
+          <figcaption class="gal-hero__plaque">
+            <div>
+              <p class="gal-hero__plaque-title">{{ $heroWork.title }}</p>
+              <span class="gal-mono">NO. {{ $heroWork.id }} · {{ $heroWork.medium }} · {{ $heroWork.year }}{{ with $heroWork.dimensions }} · {{ . }}{{ end }}</span>
+            </div>
+            <div class="gal-hero__plaque-meta">
+              <span class="gal-status gal-status--{{ $heroWork.status | default "available" }}">{{ $heroWork.status | default "available" }}</span>
+              <button type="button" class="art-card__action" data-open-work="{{ $heroWork.id }}" data-open-inquiry="true">
+                {{ with $heroWork.price }}{{ . }} · Inquire →{{ else }}Inquire →{{ end }}
+              </button>
+            </div>
+          </figcaption>
+        </figure>
+        {{- end }}
+      </div>
+    </section>
+
+    <!-- ============================ COMPLETE CATALOGUE ============================ -->
+    <section class="gal-section" id="catalogue">
+      <div class="gal-container">
+        <div class="gal-section__head">
+          <div>
+            <span class="gal-mono gal-section__kicker">01 / Complete Catalogue</span>
+            <h2 class="gal-section__title">All Original Paintings</h2>
+          </div>
+          <p class="gal-mono" id="catalogue-count" aria-live="polite">{{ len $works }} works in catalogue</p>
+        </div>
+
+        <div class="gal-toolbar" role="region" aria-label="Filter paintings">
+          <div class="gal-filters">
+            <button type="button" class="gal-pill is-active" data-filter-cat="all" aria-pressed="true">All ({{ len $works }})</button>
+            {{- if gt $countOil 0 }}
+            <button type="button" class="gal-pill" data-filter-cat="oil" aria-pressed="false">Oil ({{ $countOil }})</button>
+            {{- end }}
+            {{- if gt $countAcrylic 0 }}
+            <button type="button" class="gal-pill" data-filter-cat="acrylic" aria-pressed="false">Acrylic ({{ $countAcrylic }})</button>
+            {{- end }}
+            {{- if gt $countGouache 0 }}
+            <button type="button" class="gal-pill" data-filter-cat="gouache" aria-pressed="false">Gouache ({{ $countGouache }})</button>
+            {{- end }}
+            {{- if gt $countMixed 0 }}
+            <button type="button" class="gal-pill" data-filter-cat="mixed" aria-pressed="false">Mixed Media ({{ $countMixed }})</button>
+            {{- end }}
+
+            <span class="gal-filter-sep" aria-hidden="true"></span>
+
+            <button type="button" class="gal-pill is-active" data-filter-year="all" aria-pressed="true">All Years</button>
+            {{- range $yearsSorted }}
+            <button type="button" class="gal-pill" data-filter-year="{{ . }}" aria-pressed="false">{{ . }}</button>
+            {{- end }}
+          </div>
+
+          <div class="gal-toolbar__right">
+            <div class="gal-view-toggle" role="group" aria-label="Layout view">
+              <button type="button" class="is-active" data-view-mode="grid" aria-pressed="true" title="Gallery wall grid">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8v8H3V3Zm10 0h8v8h-8V3ZM3 13h8v8H3v-8Zm10 0h8v8h-8v-8Z"/></svg>
+              </button>
+              <button type="button" data-view-mode="masonry" aria-pressed="false" title="Natural proportion flow">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8v11H3V3Zm10 0h8v7h-8V3ZM3 16h8v5H3v-5Zm10-4h8v9h-8v-9Z"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="gal-grid" id="catalogue-grid">
+          {{- range $works }}
+            {{- $img := resources.Get .image -}}
+            {{- if $img }}
+              {{- $thumb := ($img.Fit "760x760 q80").RelPermalink -}}
+              {{- $full := ($img.Fit "1800x1600 q86").RelPermalink -}}
+              {{- $st := .status | default "available" -}}
+              {{- $views := slice -}}
+              {{- if .views -}}
+                {{- $views = $views | append (dict "full" $full "thumb" ($img.Fill "160x160 q75").RelPermalink) -}}
+                {{- range .views -}}
+                  {{- with resources.Get . -}}
+                    {{- $views = $views | append (dict "full" (.Fit "1800x1600 q86").RelPermalink "thumb" (.Fill "160x160 q75").RelPermalink) -}}
+                  {{- end -}}
+                {{- end -}}
+              {{- end -}}
+              <article
+                class="art-card"
+                id="card-{{ .id }}"
+                data-id="{{ .id }}"
+                data-title="{{ .title }}"
+                data-medium="{{ .medium }}"
+                data-category="{{ .category }}"
+                data-year="{{ .year }}"
+                data-dimensions="{{ .dimensions }}"
+                data-price="{{ .price }}"
+                data-status="{{ $st }}"
+                data-note="{{ .note }}"
+                data-full="{{ $full }}"
+                data-shape="{{ .shape }}"
+                {{- if gt (len $views) 1 }}
+                data-views="{{ $views | jsonify }}"
+                {{- end }}
+              >
+                <div class="art-card__stage" role="button" tabindex="0" data-open-work="{{ .id }}" aria-label="Inspect {{ .title }}">
+                  <img
+                    src="{{ $thumb }}"
+                    alt="{{ .title }}, {{ .medium }}, {{ .year }} by {{ $studio.artist }}"
+                    {{- if eq .shape "round" }} class="is-round"{{ end }}
+                    loading="lazy"
+                    decoding="async"
+                  />
+                  <div class="art-card__overlay">
+                    <span class="art-card__cue">Inspect · Room View</span>
+                  </div>
+                </div>
+                <div class="art-card__plaque">
+                  <div class="art-card__top">
+                    <h3 class="art-card__title" data-open-work="{{ .id }}">{{ .title }}</h3>
+                    <span class="art-card__cat">NO. {{ .id }}</span>
+                  </div>
+                  <p class="art-card__meta">
+                    {{ .medium }} · {{ .year }}{{ with .dimensions }} · {{ . }}{{ end }}
+                  </p>
+                  <div class="art-card__foot">
+                    <span class="gal-status gal-status--{{ $st }}">
+                      {{- if eq $st "sold" }}Sold{{ else if eq $st "reserved" }}Reserved{{ else if eq $st "archive" }}Archive{{ else }}Available{{ end -}}
+                    </span>
+                    {{- if .price }}
+                      <span class="art-card__price">{{ .price }}</span>
+                    {{- else }}
+                      <button type="button" class="art-card__action" data-open-work="{{ .id }}" data-open-inquiry="true">Inquire →</button>
+                    {{- end }}
+                  </div>
+                </div>
+              </article>
+            {{- end }}
+          {{- end }}
+        </div>
+
+        <div class="gal-empty" id="catalogue-empty" hidden>
+          <p>No paintings match your current filter.</p>
+          <button type="button" class="gal-btn gal-btn--outline" id="btn-reset-filters">Reset Filters</button>
+        </div>
+
+        <div class="gal-pagination" id="catalogue-pagination" hidden>
+          <span class="gal-mono" id="pagination-label"></span>
+          <div class="gal-pagination__actions">
+            <button type="button" class="gal-btn gal-btn--primary" id="btn-load-more">Load More Works</button>
+            <button type="button" class="gal-btn gal-btn--outline" id="btn-show-all">Show All {{ len $works }}</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================ COLLECTOR INFO & COMMISSIONS ============================ -->
+    <section class="gal-section" id="collector-info">
+      <div class="gal-container">
+        <div class="gal-section__head">
+          <div>
+            <span class="gal-mono gal-section__kicker">02 / Acquisition &amp; Care</span>
+            <h2 class="gal-section__title">Collecting an Original</h2>
+          </div>
+          <p class="gal-section__sub">
+            Reach out by email for studio availability, framing advice, and private acquisitions.
+          </p>
+        </div>
+
+        <div class="gal-pillars">
+          <div class="gal-pillar">
+            <span class="gal-mono">01 / Authenticity</span>
+            <h3>One-of-a-Kind Originals</h3>
+            <p>
+              Every painting is created entirely by hand using artist-grade oils, acrylics, or gouache, finished with protective archival varnish, hand-signed on the reverse, and accompanied by a signed Certificate of Authenticity.
+            </p>
+          </div>
+
+          <div class="gal-pillar">
+            <span class="gal-mono">02 / Packaging &amp; Delivery</span>
+            <h3>Worldwide Tracked Shipping</h3>
+            <p>
+              Each work is wrapped in acid-free glassine paper, cushioned with multi-layer corner protection, and shipped in rigid reinforced packaging with full tracking from {{ $studio.location }} to collectors across Europe, North America, and worldwide.
+            </p>
+          </div>
+
+          <div class="gal-pillar">
+            <span class="gal-mono">03 / Bespoke Works</span>
+            <h3>Private Commissions</h3>
+            <p>
+              Looking for a specific palette, canvas size, or a variation on a sold piece? I accept a limited number of private commissions each year, working closely with you from concept sketches to final varnish.
+            </p>
+            <div class="gal-pillar__cta">
+              <a class="gal-btn gal-btn--outline gal-btn--sm" href="mailto:{{ $studio.email }}?subject={{ "Private Commission Inquiry" | urlquery }}&body={{ "Hello Michele,\n\nI would love to discuss a custom painting commission. Here are a few details about the size, palette, or mood I have in mind:\n\n" | urlquery }}">
+                <span>Request a Commission</span>
+                <span aria-hidden="true">→</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================ ARTIST STATEMENT ============================ -->
+    <section class="gal-section" id="statement">
+      <div class="gal-container">
+        <div class="gal-statement">
+          <div>
+            <span class="gal-mono gal-section__kicker">03 / The Studio</span>
+            <h2 class="gal-section__title" style="margin-bottom: 1.75rem;">{{ $studio.statement_title }}</h2>
+            {{- with $studio.statement_quote }}
+            <blockquote class="gal-statement__quote">
+              “{{ . }}”
+            </blockquote>
+            {{- end }}
+          </div>
+
+          <div>
+            <div class="gal-statement__body">
+              {{ $studio.statement_body | markdownify }}
+            </div>
+            <div class="gal-statement__sig">
+              <div>
+                <strong style="font-family: var(--font-serif); font-size: 1.35rem; font-weight: 500;">{{ $studio.artist }}</strong>
+                <div class="gal-mono">{{ $studio.location }}</div>
+              </div>
+              <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+                <a class="gal-btn gal-btn--outline gal-btn--sm" href="mailto:{{ $studio.email }}">
+                  <span>{{ $studio.email }}</span>
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {{- with $studio.artist_photos }}
+        <div class="gal-atwork" id="at-work">
+          {{- range $photo := . }}
+            {{- with resources.Get $photo.image }}
+              {{- $disp := .Fit "1400x1400 q84" }}
+          <figure class="gal-atwork__item" style="--ar: {{ div (float $disp.Width) $disp.Height | lang.FormatNumber 4 }}">
+            <img src="{{ $disp.RelPermalink }}" width="{{ $disp.Width }}" height="{{ $disp.Height }}" alt="{{ $photo.alt | default $photo.caption }}" loading="lazy" decoding="async" />
+            {{- with $photo.caption }}
+            <figcaption class="gal-mono">{{ . }}</figcaption>
+            {{- end }}
+          </figure>
+            {{- end }}
+          {{- end }}
+        </div>
+        {{- end }}
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ============================ FOOTER ============================ -->
+  <footer class="gal-footer">
+    <div class="gal-container gal-footer__inner">
+      <div>
+        <div style="font-family: var(--font-serif); font-size: 1.2rem; font-weight: 500;">{{ $studio.artist }}</div>
+        <div class="gal-mono">&copy; {{ now.Format "2006" }} · All Rights Reserved</div>
+      </div>
+      <div class="gal-footer__links">
+        <a href="{{ "/" | relURL }}">Main Portfolio</a>
+        <a href="mailto:{{ $studio.email }}">Email Studio</a>
+        {{- range .Site.Params.social }}
+          {{- if not (hasPrefix .link "mailto:") }}
+            <a href="{{ .link | safeURL }}" target="_blank" rel="noopener noreferrer">{{ .label }}</a>
+          {{- end }}
+        {{- end }}
+      </div>
+    </div>
+  </footer>
+
+  <!-- ============================ VIEWING ROOM LIGHTBOX ============================ -->
+  <div
+    class="vr-modal"
+    id="viewing-room"
+    role="dialog"
+    aria-modal="true"
+    aria-hidden="true"
+    aria-labelledby="vr-title"
+    data-email="{{ $studio.email }}"
+    data-artist="{{ $studio.artist }}"
+  >
+    <div class="vr-dialog">
+      <!-- Left Artwork Stage -->
+      <div class="vr-stage">
+        <div class="vr-stage__bar">
+          <span class="gal-mono" id="vr-counter">NO. 01 / {{ len $works }}</span>
+
+          <div class="vr-mode-switch" role="group" aria-label="Viewing mode">
+            <button type="button" class="is-active" data-vr-mode="studio" aria-pressed="true">Studio View</button>
+            <button type="button" data-vr-mode="room" aria-pressed="false">View in Room</button>
+          </div>
+
+          <div class="vr-stage__tools">
+            <button type="button" class="vr-tool-btn" id="vr-zoom-btn" aria-pressed="false" title="Inspect brushwork at 2x">Zoom 2×</button>
+            <button type="button" class="vr-tool-btn" id="vr-copy-link" title="Copy direct link to this painting">Share</button>
+          </div>
+        </div>
+
+        <div class="vr-canvas" id="vr-canvas">
+          <img id="vr-img" src="" alt="" />
+
+          <div class="vr-room-decor" aria-hidden="true">
+            <div class="vr-room-baseboard"></div>
+            <div class="vr-room-credenza"></div>
+            <span class="vr-room-label">Illustrative Room Scale</span>
+          </div>
+
+          <button type="button" class="vr-nav-btn vr-nav-btn--prev" id="vr-prev" aria-label="Previous painting">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <button type="button" class="vr-nav-btn vr-nav-btn--next" id="vr-next" aria-label="Next painting">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+          </button>
+        </div>
+
+        <div class="vr-views" id="vr-views" role="group" aria-label="Other photos of this painting" hidden></div>
+      </div>
+
+      <!-- Right Collector Dossier -->
+      <aside class="vr-dossier">
+        <div class="vr-dossier__head">
+          <span class="gal-status gal-status--available" id="vr-status">Available</span>
+          <button type="button" class="vr-close" id="vr-close" aria-label="Close viewing room">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+
+        <h2 class="vr-title" id="vr-title"></h2>
+        <p class="vr-artist">{{ $studio.artist }}</p>
+
+        <dl class="vr-specs">
+          <div>
+            <dt>Catalogue</dt>
+            <dd id="vr-spec-id"></dd>
+          </div>
+          <div>
+            <dt>Medium</dt>
+            <dd id="vr-spec-medium"></dd>
+          </div>
+          <div>
+            <dt>Year</dt>
+            <dd id="vr-spec-year"></dd>
+          </div>
+          <div>
+            <dt>Dimensions</dt>
+            <dd id="vr-spec-dims"></dd>
+          </div>
+          <div>
+            <dt>Edition</dt>
+            <dd>Unique Original (1 of 1)</dd>
+          </div>
+          <div>
+            <dt>Price</dt>
+            <dd id="vr-spec-price"></dd>
+          </div>
+        </dl>
+
+        <p class="vr-note" id="vr-note"></p>
+
+        <div class="vr-actions">
+          <button type="button" class="gal-btn gal-btn--accent" id="vr-primary-cta">Inquire About This Painting</button>
+        </div>
+
+        <div class="vr-inquiry-box" id="vr-inquiry-box">
+          <p>Send a direct message to <strong>{{ $studio.email }}</strong>, customize your note below:</p>
+          <textarea id="vr-inquiry-msg" aria-label="Inquiry message"></textarea>
+          <div class="vr-inquiry-box__btns">
+            <a class="gal-btn gal-btn--primary gal-btn--sm" id="vr-mailto-btn" href="#">Open Email App</a>
+            <button type="button" class="gal-btn gal-btn--outline gal-btn--sm" id="vr-copy-inquiry">Copy Message</button>
+          </div>
+        </div>
+
+        <div class="vr-reassurance">
+          <span>✓ Hand-signed original with Certificate of Authenticity</span>
+          <span>✓ Archival protective packaging &amp; worldwide tracking</span>
+          <span>✓ Direct studio inquiry: {{ $studio.email }}</span>
+        </div>
+      </aside>
+    </div>
   </div>
-  <div class="container">
-    {{/* The partial only reads .gallery_dir. Passing the page in as well put a
-         per-page value in the cache key, so the cache could never hit. */}}
-    {{ partialCached "image-gallery" (dict "gallery_dir" "/assets/images/art") "art" }}
-  </div>
-</main>
-{{ partial "footer.html" . }}
-{{ end }}
+
+  <script src="{{ $galleryJS.RelPermalink }}" integrity="{{ $galleryJS.Data.Integrity }}" defer></script>
+</body>
+</html>

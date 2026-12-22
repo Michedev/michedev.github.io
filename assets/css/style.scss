@@ -785,7 +785,7 @@ $paper-stack:
 // =============================================================================
 //  9. EXPERIENCE — post-it pinboard joined by red wool threads
 // =============================================================================
-.postits { list-style: none; margin: 2.5rem 0 0; padding: 0 0 1rem; display: flex; flex-direction: column; gap: 3.4rem; position: relative; }
+.postits { list-style: none; margin: 2.5rem 0 0; padding: 0 0 1rem; display: flex; flex-direction: column; gap: clamp(4rem, 7vw, 6rem); position: relative; }
 .postits li {
   --postit: var(--postit-1);
   --rot: -2deg;
@@ -798,58 +798,31 @@ $paper-stack:
   line-height: 1.5;
   transform: rotate(var(--rot));
   box-shadow: 2px 5px 10px rgba(0, 0, 0, 0.24);
-  transition: transform 0.2s var(--md-ease-standard);
+  transition: box-shadow 0.2s var(--md-ease-standard);
   z-index: 1;
 }
-.postits li:hover { transform: rotate(0deg) scale(1.03); z-index: 4; }
-//  --pin is where the note is pinned along its top edge. It alternates corner
-//  to corner, both because that is how anyone pins a note up and because it
-//  throws the yarn diagonally across the gaps instead of straight down the
-//  middle, where the paper would hide all of it. JS reads this property to
-//  anchor the threads, so this declaration is the single source of truth.
-//
-//  nth-of-type, not nth-child: drawThreads() injects the <svg class="threads">
-//  as the list's first child, which would otherwise shift every note one step
-//  along the cycle the moment the script runs.
+.postits li:hover { box-shadow: 3px 8px 16px rgba(0, 0, 0, 0.32); }
+//  --pin aligns both edge knots with the thread endpoints.
 .postits li:nth-of-type(5n + 1) { --postit: var(--postit-1); --rot: -2.6deg; --pin: 18%; align-self: flex-start; }
 .postits li:nth-of-type(5n + 2) { --postit: var(--postit-2); --rot: 2.2deg;  --pin: 82%; align-self: flex-end; }
 .postits li:nth-of-type(5n + 3) { --postit: var(--postit-3); --rot: -1.4deg; --pin: 24%; align-self: center; }
-.postits li:nth-of-type(5n + 4) { --postit: var(--postit-4); --rot: 3deg;    --pin: 79%; align-self: flex-start; }
-.postits li:nth-of-type(5n + 5) { --postit: var(--postit-5); --rot: -3.2deg; --pin: 28%; align-self: flex-end; }
+.postits li:nth-of-type(5n + 4) { --postit: var(--postit-4); --rot: 3deg;    --pin: 91%; align-self: flex-start; }
+.postits li:nth-of-type(5n + 5) { --postit: var(--postit-5); --rot: -3.2deg; --pin: 13%; align-self: flex-end; }
 .postits li h3 { font-family: "Permanent Marker", cursive; text-transform: none; letter-spacing: 0; font-size: 1.16rem; line-height: 1.2; color: var(--sheet-ink); margin: 0 0 0.4rem; }
 .postits li .meta { display: flex; flex-wrap: wrap; gap: 0.25rem 0.7rem; font-weight: 700; color: var(--sheet-ink-muted); font-size: 0.88rem; margin-bottom: 0.5rem; }
 .postits li p { margin: 0; color: var(--sheet-ink); font-size: 1rem; }
 @media (max-width: 899px) { .postits li { width: 92%; } }
 
-// wound-wool knot (crosshatched yarn wraps) where a thread ties on
-.postits li::after {
-  content: "";
+// Two CSS pixels per canvas pixel, including the knots above the paper.
+.postits .threads {
   position: absolute;
-  top: -11px; left: var(--pin, 50%);
-  width: 22px; height: 22px;
-  border-radius: 50%;
-  background:
-    radial-gradient(circle at 33% 28%, rgba(255, 255, 255, 0.85) 0 5%, rgba(255, 255, 255, 0) 24%),
-    repeating-linear-gradient(37deg, rgba(0, 0, 0, 0.22) 0 1.4px, rgba(0, 0, 0, 0) 1.4px 4.6px),
-    repeating-linear-gradient(-37deg, rgba(255, 255, 255, 0.18) 0 1.4px, rgba(255, 255, 255, 0) 1.4px 4.6px),
-    radial-gradient(circle at 50% 42%, #{lighten($accent, 22%)} 0 26%, #{$accent} 58%, #{darken($accent, 12%)} 100%);
-  box-shadow: 0 4px 5px rgba(0, 0, 0, 0.45), inset -2px -2px 3px rgba(0, 0, 0, 0.4), inset 2px 2px 3px rgba(255, 255, 255, 0.25);
-  transform: translateX(-50%) rotate(var(--knot, 0deg));
-  z-index: 6;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  pointer-events: none;
+  z-index: 2;
 }
-.postits li:nth-of-type(5n + 1)::after { --knot: -18deg; }
-.postits li:nth-of-type(5n + 2)::after { --knot: 24deg; }
-.postits li:nth-of-type(5n + 3)::after { --knot: -8deg; }
-.postits li:nth-of-type(5n + 4)::after { --knot: 40deg; }
-.postits li:nth-of-type(5n + 5)::after { --knot: 12deg; }
-
-//  Wool: ribbons and wraps built by JS, which owns every colour and dimension
-//  because they follow the curve. No sketchy filter here — the irregularity is
-//  in the geometry now, and displacing it on top only smeared the twist.
-.postits svg.threads { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; z-index: 0; }
-.yarn-body { stroke: none; }
-.yarn-shadow { stroke: none; filter: blur(2.4px); }
-.yarn-wrap, .yarn-hair { fill: none; stroke-linecap: round; }
 
 // =============================================================================
 //  10. ARTICLE / PROSE (single post)

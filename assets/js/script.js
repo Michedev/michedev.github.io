@@ -8,7 +8,7 @@
   var syncRoom = null;   // assigned by the backdrop below, if there is one
 
   // ---- Shared helpers -----------------------------------------------------
-  //  Deterministic pseudo-random: a sine hash, so the city and the yarn look
+  //  Deterministic pseudo-random: a sine hash, so the city and the room look
   //  the same on every redraw instead of reshuffling each time the theme flips.
   //  Each caller takes its own salt so the streams do not correlate.
   function seededRandom(mul, add) {
@@ -141,25 +141,27 @@
   }
 
   // ---- Post-it wool threads ------------------------------------------------
-  //  Yarn tied from pin to pin. Three things decide whether it reads as wool
-  //  or as a drawn line:
-  //    · the curve is a catenary, because that is what a hanging thread does.
-  //      A Bezier with a guessed control point sags in a way the eye rejects;
-  //    · the body is a filled ribbon of slightly varying gauge, not a stroke of
-  //      constant width, with a lit edge on the side facing the page's light;
-  //    · the twist is real geometry — short wraps laid diagonally across the
-  //      ribbon, one every twist-length, so the yarn has a direction.
-  //  Both ends anchor on the knot on top of a note, which the note's own
-  //  rotation has carried off its layout position, so we follow the transform.
-  //  The yarn runs behind the paper it is pinned to, hiding where it is tied.
-  var SVGNS = "http://www.w3.org/2000/svg";
-  var LIGHT = { x: -0.7, y: -0.71 };     // the whole page lights from top-left
+  // Follow the rotated knots on the facing edges of adjacent notes.
+  var pixelSize = 2;
+  var knotSprite = [
+    "...00000...",
+    "..0444320..",
+    ".045543320.",
+    "04443222320",
+    "04322344320",
+    "03234433210",
+    "02343322120",
+    "02332213210",
+    ".022133210.",
+    "..0211110..",
+    "...00000..."
+  ];
 
-  function knotOf(note) {
+  function knotOf(note, bottom) {
     var cs = getComputedStyle(note);
     var w = note.offsetWidth, h = note.offsetHeight;
     var pin = parseFloat(cs.getPropertyValue("--pin"));      // set per note in the stylesheet
-    var lx = w * ((isNaN(pin) ? 50 : pin) / 100 - 0.5), ly = -h / 2;   // from the note's centre
+    var lx = w * ((isNaN(pin) ? 50 : pin) / 100 - 0.5), ly = (bottom ? h : -h) / 2;   // from the note's centre
     var m = cs.transform && cs.transform !== "none" ? new DOMMatrixReadOnly(cs.transform) : new DOMMatrixReadOnly();
     return {
       x: note.offsetLeft + w / 2 + m.a * lx + m.c * ly,
@@ -167,180 +169,71 @@
     };
   }
 
-  var rndYarn = seededRandom(127.1, 11.7);
-
-  function yarn(svg, a, b, seed, isDark) {
-    var r1 = rndYarn(seed), r2 = rndYarn(seed + 0.37), r3 = rndYarn(seed + 0.71), r4 = rndYarn(seed + 0.13);
-
-    var dx = b.x - a.x, dy = b.y - a.y;
-    var chord = Math.sqrt(dx * dx + dy * dy);
-    var W = 4.2 + r2 * 1.6;                                          // gauge
-    var steps = Math.max(30, Math.min(120, Math.round(chord / 4)));
-
-    //  The curve: y = a·cosh((x − x0)/a) + C, for a string this much longer
-    //  than the straight line between the pins. Solving it properly (rather
-    //  than sagging a symmetric amount about mid-span) is what puts the low
-    //  point where it belongs — when one pin sits well below the other, it
-    //  slides past the lower pin and the yarn descends into the knot instead
-    //  of dipping behind the note first and appearing to stop in mid-air.
-    var L = chord * (1.035 + r1 * 0.05);
-    var H = Math.abs(dx), dirX = dx < 0 ? -1 : 1;
-    var rise = -dy;                          // screen y grows downward; work with y up
-    var pts = [], nrm = [], arc = [0], i, u, X;
-
-    if (H < 6) {                             // no horizontal run: nothing to hang
-      for (i = 0; i <= steps; i++) {
-        u = i / steps;
-        pts.push({ x: a.x + dx * u, y: a.y + dy * u });
-      }
-    } else {
-      var Q = Math.sqrt(Math.max(L * L - rise * rise, 1e-6));
-      var lo = 1e-3, hi = H * 200, par = 0;  // 2a·sinh(H/2a) falls with a: bisect
-      for (i = 0; i < 60; i++) {
-        par = (lo + hi) / 2;
-        if (2 * par * Math.sinh(H / (2 * par)) > Q) lo = par; else hi = par;
-      }
-      par = (lo + hi) / 2;
-      var x0 = H / 2 - par * Math.atanh(rise / L);
-      var C = -par * Math.cosh(x0 / par);    // pins the curve to the first knot
-      for (i = 0; i <= steps; i++) {
-        u = i / steps;
-        X = u * H;
-        var wob = Math.sin(u * 8.7 + r4 * 6.3) * 1.1 + Math.sin(u * 23.3 + r2 * 6.3) * 0.4;
-        pts.push({ x: a.x + dirX * X + wob, y: a.y - (par * Math.cosh((X - x0) / par) + C) });
-      }
-    }
-    for (i = 0; i <= steps; i++) {
-      var p0 = pts[Math.max(0, i - 1)], p1 = pts[Math.min(steps, i + 1)];
-      var tx = p1.x - p0.x, ty = p1.y - p0.y, tl = Math.sqrt(tx * tx + ty * ty) || 1;
-      nrm.push({ x: -ty / tl, y: tx / tl, tx: tx / tl, ty: ty / tl });
-      if (i) arc.push(arc[i - 1] + Math.sqrt(Math.pow(pts[i].x - pts[i - 1].x, 2) + Math.pow(pts[i].y - pts[i - 1].y, 2)));
-    }
-    var total = arc[steps];
-
-    var hue = 349 + Math.round(r4 * 8);
-    var sat = 58 + Math.round(r3 * 14);
-    var baseL = isDark ? 45 + r2 * 7 : 38 + r2 * 7;
-    function col(dl, alpha) {
-      var l = Math.max(6, Math.min(92, baseL + dl));
-      return "hsla(" + hue + "," + sat + "%," + l.toFixed(0) + "%," + (alpha === undefined ? 1 : alpha) + ")";
-    }
-    // slubs: hand-spun yarn is never the same thickness twice
-    function gauge(n) {
-      var s = arc[n];
-      return W * (1 + 0.09 * Math.sin(s * 0.085 + r1 * 6.3) + 0.05 * Math.sin(s * 0.22 + r3 * 6.3));
-    }
-    function lit(n) { return nrm[n].x * LIGHT.x + nrm[n].y * LIGHT.y >= 0 ? 1 : -1; }
-
-    // one side of the ribbon out, the other back: scale is a fraction of the
-    // gauge, offset slides the band toward the lit edge
-    function ribbon(scale, offset) {
-      var d = "", g, o, n;
-      for (n = 0; n <= steps; n++) {
-        g = gauge(n) * scale / 2; o = gauge(n) * offset * lit(n);
-        d += (n ? "L" : "M") + (pts[n].x + nrm[n].x * (o + g)).toFixed(1) + " " + (pts[n].y + nrm[n].y * (o + g)).toFixed(1) + " ";
-      }
-      for (n = steps; n >= 0; n--) {
-        g = gauge(n) * scale / 2; o = gauge(n) * offset * lit(n);
-        d += "L" + (pts[n].x + nrm[n].x * (o - g)).toFixed(1) + " " + (pts[n].y + nrm[n].y * (o - g)).toFixed(1) + " ";
-      }
-      return d + "Z";
-    }
-    function add(tag, cls, attrs) {
-      var el = document.createElementNS(SVGNS, tag);
-      el.setAttribute("class", cls);
-      for (var k in attrs) el.setAttribute(k, attrs[k]);
-      svg.appendChild(el);
-    }
-
-    // dye drifts along a hand-dyed skein; a flat fill is the giveaway
-    var defs = svg.querySelector("defs");
-    if (!defs) defs = svg.insertBefore(document.createElementNS(SVGNS, "defs"), svg.firstChild);
-    var dye = document.createElementNS(SVGNS, "linearGradient");
-    var dyeId = "yarn-dye-" + seed + "-" + Math.round(a.x) + "-" + Math.round(a.y);
-    dye.setAttribute("id", dyeId);
-    dye.setAttribute("gradientUnits", "userSpaceOnUse");
-    dye.setAttribute("x1", a.x.toFixed(1)); dye.setAttribute("y1", a.y.toFixed(1));
-    dye.setAttribute("x2", b.x.toFixed(1)); dye.setAttribute("y2", b.y.toFixed(1));
-    [0, 0.28, 0.52, 0.76, 1].forEach(function (off, k) {
-      var stop = document.createElementNS(SVGNS, "stop");
-      stop.setAttribute("offset", off);
-      stop.setAttribute("stop-color", col((rndYarn(seed * 13.3 + k * 3.7) - 0.5) * 7));
-      dye.appendChild(stop);
-    });
-    defs.appendChild(dye);
-
-    add("path", "yarn-shadow", {
-      d: ribbon(1.05, 0),
-      fill: isDark ? "rgba(0,0,0,.55)" : "rgba(0,0,0,.32)",
-      transform: "translate(" + (1.4 + r3 * 1.8).toFixed(1) + " " + (3.2 + r1 * 2.2).toFixed(1) + ")"
-    });
-    add("path", "yarn-body", { d: ribbon(1, 0), fill: "url(#" + dyeId + ")" });
-    // round it off: a lit band toward the light, a darker one away from it
-    add("path", "yarn-body", { d: ribbon(0.4, 0.23), fill: col(19, 0.6) });
-    add("path", "yarn-body", { d: ribbon(0.3, -0.3), fill: col(-15, 0.45) });
-
-    // the twist: a wrap every P along the yarn, laid diagonally across it
-    var P = W * 1.45, walk = 1;
-    for (var s = P * 0.5; s < total; s += P) {
-      while (walk < steps && arc[walk] < s) walk++;
-      var g = gauge(walk), t = nrm[walk], p = pts[walk];
-      var ex = t.tx * (P * 0.24) + t.x * (g * 0.5);
-      var ey = t.ty * (P * 0.24) + t.y * (g * 0.5);
-      add("line", "yarn-wrap", {
-        x1: (p.x - ex).toFixed(1), y1: (p.y - ey).toFixed(1),
-        x2: (p.x + ex).toFixed(1), y2: (p.y + ey).toFixed(1),
-        stroke: col(11 + (s % (P * 2) < P ? 2 : -3), 0.7),
-        "stroke-width": (g * 0.36).toFixed(2)
-      });
-    }
-
-    // stray fibres — the halo that separates wool from cord
-    var hairs = Math.round(total / 13);
-    for (var f = 0; f < hairs; f++) {
-      var h1 = rndYarn(seed * 9.1 + f * 1.37), h2 = rndYarn(seed * 3.3 + f * 2.11), h3 = rndYarn(seed * 5.7 + f * 0.83);
-      var at = 1 + Math.floor(h1 * (steps - 2));
-      var side = h2 > 0.5 ? 1 : -1;
-      var ang = (h3 - 0.5) * 1.6;
-      var nx = nrm[at].x * Math.cos(ang) - nrm[at].y * Math.sin(ang);
-      var ny = nrm[at].x * Math.sin(ang) + nrm[at].y * Math.cos(ang);
-      var len = 2.5 + h2 * 5;
-      var hx = pts[at].x + nrm[at].x * side * gauge(at) * 0.4;
-      var hy = pts[at].y + nrm[at].y * side * gauge(at) * 0.4;
-      add("line", "yarn-hair", {
-        x1: hx.toFixed(1), y1: hy.toFixed(1),
-        x2: (hx + nx * side * len).toFixed(1), y2: (hy + ny * side * len).toFixed(1),
-        stroke: col(12, 0.32), "stroke-width": (0.6 + h3 * 0.5).toFixed(2)
-      });
-    }
-  }
-
   function drawThreads() {
+    var colors = currentTheme() === "dark"
+      ? ["#300f27", "#8a193d", "#cd2749", "#ff5059", "#ff9780", "#fff1bd"]
+      : ["#40142c", "#851536", "#c52043", "#f63e4e", "#ff896e", "#ffe4ab"];
     document.querySelectorAll(".postits").forEach(function (list) {
-      var items = Array.prototype.filter.call(list.children, function (el) {
-        return el.tagName === "LI";
-      });
-      var svg = list.querySelector("svg.threads");
-      if (!svg) {
-        svg = document.createElementNS(SVGNS, "svg");
-        svg.setAttribute("class", "threads");
-        list.insertBefore(svg, list.firstChild);
+      var notes = list.querySelectorAll("li");
+      var canvas = list.querySelector(".threads");
+      if (!canvas) {
+        canvas = document.createElement("canvas");
+        canvas.className = "threads";
+        canvas.setAttribute("aria-hidden", "true");
+        list.appendChild(canvas);
       }
-      var w = list.clientWidth, h = list.clientHeight;
-      svg.setAttribute("viewBox", "0 0 " + w + " " + h);
-      svg.setAttribute("width", w);
-      svg.setAttribute("height", h);
-      while (svg.firstChild) svg.removeChild(svg.firstChild);
-      var isDark = currentTheme() === "dark";
-      for (var i = 1; i < items.length; i++) {
-        yarn(svg, knotOf(items[i - 1]), knotOf(items[i]), i, isDark);
+      canvas.width = Math.ceil(list.clientWidth / pixelSize);
+      canvas.height = Math.ceil(list.clientHeight / pixelSize);
+      canvas.style.width = canvas.width * pixelSize + "px";
+      canvas.style.height = canvas.height * pixelSize + "px";
+      var ctx = canvas.getContext("2d");
+      var shadow = "rgba(35, 10, 29, 0.26)";
+      function pixel(x, y, color) {
+        ctx.fillStyle = color;
+        ctx.fillRect(x, y, 1, 1);
       }
+      function pin(note, bottom) {
+        var p = knotOf(note, bottom);
+        return { x: Math.round(p.x / pixelSize), y: Math.round(p.y / pixelSize) };
+      }
+      function knot(p) {
+        knotSprite.forEach(function (row, y) {
+          for (var x = 0; x < row.length; x++) {
+            if (row[x] === ".") continue;
+            pixel(p.x + x - 4, p.y + y - 3, shadow);
+            pixel(p.x + x - 5, p.y + y - 5, colors[row[x]]);
+          }
+        });
+      }
+
+      // Each column advances the diagonal twist one pixel along the cord.
+      var rows = ["0000000", "3444321", "2333213", "1222132", "0000000"];
+      for (var i = 1; i < notes.length; i++) {
+        var a = pin(notes[i - 1], true), b = pin(notes[i], false);
+        var dx = b.x - a.x, dy = b.y - a.y;
+        var steep = Math.abs(dy) > Math.abs(dx);
+        var span = Math.max(1, Math.abs(dx), Math.abs(dy));
+        var sag = Math.min(Math.abs(dx) * 0.12, dy * 0.15);
+        for (var j = 0; j <= span; j++) {
+          var u = j / span;
+          var x = Math.round(a.x + dx * u);
+          var y = Math.round(a.y + dy * u + 4 * sag * u * (1 - u));
+          for (var k = -2; k <= 2; k++) {
+            var px = x + (steep ? k : 0), py = y + (steep ? 0 : k);
+            pixel(px, py + 2, shadow);
+            pixel(px, py, colors[rows[k + 2][j % rows[0].length]]);
+          }
+        }
+        knot(a);
+        knot(b);
+      }
+      if (notes.length) knot(pin(notes[0], false));
     });
   }
   if (document.querySelector(".postits")) {
     //  Once, after the fonts land: note height is what decides where the yarn
     //  ties on, and it moves when Kalam and Permanent Marker arrive. Drawing
-    //  eagerly as well only threw away a full set of catenaries and rebuilt it.
+    //  eagerly as well only threw away a full set of threads and rebuilt it.
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(drawThreads);
     else drawThreads();
     onResizeSettled(drawThreads);
