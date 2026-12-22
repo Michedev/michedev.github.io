@@ -14,11 +14,11 @@ hero:
   # a link starting with "#" stays an in-page anchor; anything else is resolved
   # against the site's baseURL.
   actions:
-    - label: 'Read my posts'
-      link: '#posts'
-      style: 'filled'
     - label: 'View art gallery'
       link: '/art-gallery'
+      style: 'filled'
+    - label: 'Read my posts'
+      link: '#posts'
       style: 'outlined'
 
 ########################### About ##################################
